@@ -1,0 +1,1 @@
+- Scaffefold simple node + ts backend and simple next js client

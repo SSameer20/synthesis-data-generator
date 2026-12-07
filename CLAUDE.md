@@ -1,0 +1,10 @@
+# synthesis-data-generator
+
+Two independent npm packages (no root package/workspace). Goals: `ARCHITECTURE.md`.
+
+- `server/`: Node + TypeScript (ESM), Express 5. Entry `src/index.ts`, port 4000 (`PORT`). Route: `GET /api/health`.
+- `client/`: Next.js App Router + TypeScript, port 3000. `app/page.tsx` fetches server health server-side (`API_URL`, default `http://localhost:4000`), so no CORS setup; browser-side calls would need it or a rewrite.
+
+Run inside each package: `npm install`, `npm run dev`, `npm run build`, `npm start`.
+
+Server relative imports need `.js` extension (NodeNext). No tests or lint yet.
