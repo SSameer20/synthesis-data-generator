@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { access, appendFile, mkdir, readFile, readdir, rename, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, readdir, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { datasetSchema, type Dataset } from "./schema.js";
 
@@ -65,22 +65,5 @@ export async function createVersion(dataset: Dataset, project: string): Promise<
   return version;
 }
 
-const toCsvLine = (cells: string[]) =>
+export const toCsvLine = (cells: string[]) =>
   cells.map((c) => (/[",\r\n]/.test(c) ? `"${c.replaceAll('"', '""')}"` : c)).join(",") + "\n";
-
-const queues = new Map<string, Promise<void>>();
-
-/** Appends rows, creating the file with a header first. Writes to one file are queued. */
-export async function appendRows(file: string, header: string[], rows: string[][]): Promise<void> {
-  const write = async () => {
-    const exists = await access(file).then(() => true, () => false);
-    await appendFile(file, (exists ? "" : toCsvLine(header)) + rows.map(toCsvLine).join(""));
-  };
-  const job = (queues.get(file) ?? Promise.resolve()).catch(() => {}).then(write);
-  queues.set(file, job);
-  try {
-    await job;
-  } finally {
-    if (queues.get(file) === job) queues.delete(file);
-  }
-}

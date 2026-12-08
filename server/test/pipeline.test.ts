@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
@@ -16,7 +16,8 @@ delete process.env.GEMINI_API_KEY;
 const pipeline = await import("../src/pipeline/orchestrator.js");
 const { redactPii } = await import("../src/pipeline/guardrail.js");
 const { checkCell, findSchemaProblems } = await import("../src/pipeline/schema.js");
-const { createProject, projectExists, renameProject } = await import("../src/pipeline/storage.js");
+const { mergeTable, writePart } = await import("../src/pipeline/merger.js");
+const { createProject, createVersion, projectExists, renameProject } = await import("../src/pipeline/storage.js");
 const { listFiles, parseCsv, readCsvPage, resolveDataFile } = await import("../src/pipeline/files.js");
 const chats = await import("../src/conversations.js");
 const { extractFile } = await import("../src/attachments.js");
@@ -131,6 +132,91 @@ test("a failing table is reported while others finish", async () => {
   assert.equal(run.errors.length, 10);
   assert.equal(llm.calls(), 6);
   assert.deepEqual(run.tables.map((t) => t.writtenRows), [2500, 10_000, 0]);
+});
+
+/** 210 columns. Related ones are far apart, so different generators fill them. */
+const wide: Dataset = {
+  tables: [{
+    name: "wide", description: "", rows: 2300,
+    columns: Array.from({ length: 210 }, (_, i) => {
+      if (i === 0) return col("id", "integer", { primaryKey: true });
+      if (i === 5) return col("first", "string", { template: "{first_name:lower}" });
+      if (i === 10) return col("end", "integer", { min: "1", max: "1000", notBefore: "start" });
+      if (i === 60) return col("note_a", "string");
+      if (i === 120) return col("last_end", "integer", { min: "1", max: "1000", notBefore: "end" });
+      if (i === 160) return col("note_b", "string", { unique: true });
+      if (i === 205) return col("email", "string", { template: "{first_name:lower}@example.com" });
+      return i === 4 ? col("start", "integer", { min: "1", max: "1000" }) : col(`c${i}`, "boolean");
+    }),
+  }],
+};
+
+/** Writes valid text for whatever columns are asked. */
+function wideLlm(failFor = "nothing") {
+  const base = fakeLlm({ datasets: [wide] });
+  let active = 0;
+  const stats = { peak: 0, calls: 0 };
+  const ask: AskLlm = async (schema, system, user, onUsage) => {
+    if (!user.startsWith("Table ")) return base.ask(schema, system, user, onUsage);
+    stats.calls++;
+    stats.peak = Math.max(stats.peak, ++active);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    active--;
+    if (user.includes(`\n${failFor}:`)) throw new Error("model down");
+    return schema.parse({ rows: Array.from({ length: 50 }, (_, i) => ({ note_a: `a, "${i}"\nline`, note_b: `b${i}` })) });
+  };
+  return { ask, stats };
+}
+
+test("wide table: columns are split, then merged in order with related cells intact", async () => {
+  const batches = pipeline.planBatches(wide, "p", "v1");
+  assert.equal(batches.length, 15);
+  assert.deepEqual(batches.slice(0, 5).map((b) => [b.start, b.columnStart, b.columns.length]), [[0, 0, 50], [0, 50, 50], [0, 100, 50], [0, 150, 50], [0, 200, 10]]);
+
+  const llm = wideLlm();
+  const run = await runPipeline({ prompt: "x" }, llm.ask);
+  assert.deepEqual(run.errors, []);
+  assert.deepEqual(llm.stats, { peak: 2, calls: 2 });
+  const [header, ...rows] = parseCsv(await readFile(path.join(dir, run.project, "v1", "wide.csv"), "utf8"));
+  assert.deepEqual(header, wide.tables[0].columns.map((c) => c.name));
+  assert.deepEqual(rows.map((r) => r[0]), Array.from({ length: 2300 }, (_, i) => String(i + 1)));
+  for (const r of rows) {
+    assert.equal(r.length, 210);
+    assert.ok(Number(r[4]) <= Number(r[10]) && Number(r[10]) <= Number(r[120]), `${r[4]} ${r[10]} ${r[120]}`);
+    assert.equal(r[205], `${r[5]}@example.com`);
+    assert.match(r[60], /^a, "\d+"\nline$/);
+  }
+  assert.equal(new Set(rows.map((r) => r[160])).size, 2300);
+  assert.deepEqual((await readdir(path.join(dir, run.project, "v1"))).sort(), ["schema.json", "wide.csv"]);
+});
+
+test("wide table: rows without all their columns are reported, never written", async () => {
+  const run = await runPipeline({ prompt: "x" }, wideLlm("note_b").ask);
+  assert.equal(run.errors.length, 3);
+  assert.equal(run.tables[0].writtenRows, 0);
+  assert.deepEqual(await readdir(path.join(dir, run.project, "v1")), ["schema.json"]);
+});
+
+test("merger: any finish order gives sorted rows, short or missing parts are refused", async () => {
+  const project = await createProject();
+  const version = await createVersion(wide, project);
+  const batches = pipeline.planBatches(wide, project, version);
+  for (const b of batches.toReversed()) {
+    if (b.start === 2000 && b.columnStart === 50) continue; // missing part
+    const count = b.start === 1000 && b.columnStart === 100 ? b.count - 1 : b.count; // short part
+    await writePart(b, Array.from({ length: count }, (_, i) => b.columns.map((c) => `${b.start + i}:${c}`)));
+  }
+  const { written, errors } = await mergeTable(wide.tables[0], batches.toReversed(), new Set());
+  assert.equal(written, 1000);
+  assert.match(errors.join(), /rows 1001-2000 .*missing rows.*rows 2001-2300 .*ENOENT/);
+  const [header, ...rows] = await readCsv(project, version, "wide.csv");
+  assert.ok(rows.length === 1000 && rows.every((r, i) => r.every((cell, c) => cell === `${i}:${header[c]}`)));
+});
+
+test("a large table does not hold up the others", () => {
+  const tables = Array.from({ length: 5 }, (_, i) => ({ ...dataset.tables[1], name: `t${i}` }));
+  const first = pipeline.planBatches({ tables }, "p", "v1").slice(0, 5);
+  assert.deepEqual(first.map((b) => b.table), ["t0", "t1", "t2", "t3", "t4"]);
 });
 
 test("guardrail blocks and redacts", async () => {

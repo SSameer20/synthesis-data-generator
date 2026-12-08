@@ -175,13 +175,13 @@ async function run(conversation: Conversation, reply: AssistantMessage, prompt: 
   save();
 }
 
-/** Keeps LLM and tool calls. Batches written to the same file become one entry. */
+/** Keeps LLM and tool calls. Batches for the same columns of a file become one entry. */
 function addActivity(activity: Activity[], { time, agent, event, data }: LogEntry) {
   const isLlm = event.startsWith("LLM call");
   if (!isLlm && !data.tool) return;
   const params = data.params as Record<string, unknown> | undefined;
   if (data.tool === "write_rows" && !data.error) {
-    const same = activity.find((a) => a.tool === "write_rows" && !a.error && a.params!.file === params!.file);
+    const same = activity.find((a) => a.tool === "write_rows" && !a.error && a.params!.file === params!.file && a.params!.columns === params!.columns);
     if (same) {
       same.params!.rows = Number(same.params!.rows) + Number(params!.rows);
       same.durationMs = Number(same.durationMs) + Number(data.durationMs);
@@ -191,7 +191,7 @@ function addActivity(activity: Activity[], { time, agent, event, data }: LogEntr
   activity.push({
     time, agent, event,
     tool: data.tool as string | undefined,
-    params: params && (data.tool === "write_rows" ? { file: params.file, rows: params.rows } : params),
+    params: params && (data.tool === "write_rows" ? { file: params.file, rows: params.rows, columns: params.columns } : params),
     model: data.model as string | undefined,
     tokens: isLlm ? Number(data.inputTokens ?? 0) + Number(data.outputTokens ?? 0) : undefined,
     durationMs: data.durationMs as number | undefined,

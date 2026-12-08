@@ -78,3 +78,13 @@
 - **Intake returns `wantsData`.** Without it, "show the architecture" created a new version.
 - **Replies are remembered**, so "create it" works after a proposed design.
 - **Intake picks one intent** (`create`, `show_schema`, `propose`, `architecture`, `chat`) and code routes on it; replaces `wantsData` and the separate diagram choice. Before, "what is schema design, I just want to understand tables" got text but no diagram.
+
+# Task 4: decision log
+
+- **One kind of sub-agent for all three scenarios.** A batch is project, version, table, row range and column range; the schema is read from the version folder.
+- **Each generator writes its own part file; a merger joins them.** A CSV appears only when its table is complete.
+- **Rows missing any column are left out and reported**, so cells never shift. If one column range fails, that table's rows are dropped.
+- **Splits at more than 50 columns.** Names/emails and `notBefore` values still match across ranges.
+- **Every table's first batch is started first.** Before, one large table could take all generators while they waited for the same LLM call.
+- **10 generators in parallel** (was 5), to match 10 batches of 1K.
+- **Known limit:** LLM-written text in different column ranges of one table is not coordinated.

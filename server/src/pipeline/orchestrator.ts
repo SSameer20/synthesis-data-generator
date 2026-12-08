@@ -6,22 +6,30 @@ import { guardrail, redactPii, RejectedError } from "./guardrail.js";
 import { intake, type Intake } from "./intake.js";
 import { askModel, type AskLlm } from "./llm.js";
 import { createLog, withLog, type Log, type LogEntry } from "./log.js";
+import { mergeTable, partName, removeParts } from "./merger.js";
 import { research } from "./research.js";
 import type { Dataset } from "./schema.js";
 import { createVersion, readLatestSchema } from "./storage.js";
 
 const BATCH_ROWS = 1000;
+/** Wider tables are split, so one LLM reply never has to hold hundreds of columns. */
+const BATCH_COLUMNS = 50;
 const MAX_TOTAL_ROWS = 100_000;
-const PARALLEL_GENERATORS = 5;
+const PARALLEL_GENERATORS = 10;
 /** Characters kept of a finished request. Attached files are long, and their columns are in schema.json by then. */
 const MAX_REMEMBERED = 3000;
 
 export type Step = "guardrail" | "intake" | "research" | "generate";
 
-export interface BatchResult {
+interface BatchResult {
+  batch: Batch;
+  error?: string;
+}
+
+interface MergeResult {
   table: string;
   written: number;
-  error?: string;
+  errors: string[];
 }
 
 export interface RunInput {
@@ -46,20 +54,31 @@ const State = Annotation.Root({
   dataset: Annotation<Dataset>,
   batches: Annotation<Batch[]>,
   results: Annotation<BatchResult[]>({ reducer: (a, b) => a.concat(b), default: () => [] }),
+  merged: Annotation<MergeResult[]>,
 });
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
+/** Splits each table by rows and, when wide, by columns. Ranges never overlap. */
 export function planBatches(dataset: Dataset, project: string, version: string): Batch[] {
-  return dataset.tables.flatMap((table) =>
-    Array.from({ length: Math.ceil(table.rows / BATCH_ROWS) }, (_, i) => ({
-      project,
-      version,
-      table: table.name,
-      start: i * BATCH_ROWS,
-      count: Math.min(BATCH_ROWS, table.rows - i * BATCH_ROWS),
-    })),
-  );
+  const batches: Batch[] = [];
+  for (const table of dataset.tables) {
+    for (let start = 0; start < table.rows; start += BATCH_ROWS) {
+      for (let columnStart = 0; columnStart < table.columns.length; columnStart += BATCH_COLUMNS) {
+        batches.push({
+          project,
+          version,
+          table: table.name,
+          start,
+          count: Math.min(BATCH_ROWS, table.rows - start),
+          columnStart,
+          columns: table.columns.slice(columnStart, columnStart + BATCH_COLUMNS).map((c) => c.name),
+        });
+      }
+    }
+  }
+  // First rows of every table first. Otherwise one large table takes all generators, which then wait for the same LLM call.
+  return batches.sort((a, b) => a.start - b.start);
 }
 
 interface Context {
@@ -73,9 +92,9 @@ interface Context {
   onAccepted: (prompt: string) => void;
 }
 
-/** guardrail -> intake -> (question: stop) or research -> plan -> generators in parallel, one per batch */
+/** guardrail -> intake -> (question: stop) or research -> plan -> generators in parallel, one per batch -> merger */
 function buildGraph({ project, ask, log, conversation, current, onStep, onAccepted }: Context) {
-  const cache: RunCache = { pools: new Map(), used: new Map() };
+  const cache: RunCache = { pools: new Map(), used: new Map(), rows: new Map() };
 
   return new StateGraph(State)
     .addNode("guardrail", async (state) => {
@@ -123,16 +142,20 @@ function buildGraph({ project, ask, log, conversation, current, onStep, onAccept
     })
     .addNode("generator", async (input) => {
       const batch = input as unknown as Batch; // Send passes a Batch instead of the graph state
-      const result: BatchResult = { table: batch.table, written: 0 };
+      const result: BatchResult = { batch };
       const started = Date.now();
       const details = () => ({
         tool: "write_rows",
-        params: { file: `${batch.version}/${batch.table}.csv`, firstRow: batch.start + 1, rows: batch.count },
+        params: {
+          file: `${batch.version}/${batch.table}.csv`,
+          firstRow: batch.start + 1,
+          rows: batch.count,
+          columns: `${batch.columnStart + 1}-${batch.columnStart + batch.columns.length}`,
+        },
         durationMs: Date.now() - started,
       });
       try {
         await generateBatch(withLog(ask, log, "generator"), batch, cache);
-        result.written = batch.count;
         log("generator", "Rows written", details());
       } catch (error) {
         // Record the failure so the other batches can still finish.
@@ -141,12 +164,36 @@ function buildGraph({ project, ask, log, conversation, current, onStep, onAccept
       }
       return { results: [result] };
     })
+    .addNode("merger", async ({ dataset, version, batches, results }) => {
+      const failed = new Set(results.flatMap((r) => (r.error ? [partName(r.batch)] : [])));
+      const merged = await Promise.all(
+        dataset.tables.map(async (table): Promise<MergeResult> => {
+          const { name } = table;
+          const started = Date.now();
+          const parts = batches.filter((b) => b.table === name);
+          const result = await mergeTable(table, parts, failed).catch((error) => ({
+            written: 0,
+            errors: [`${name}: could not be merged. ${errorText(error)}`],
+          }));
+          log("merger", result.errors.length ? "Merge failed" : "Parts merged", {
+            tool: "merge_parts",
+            params: { file: `${version}/${name}.csv`, parts: parts.length, rows: result.written },
+            durationMs: Date.now() - started,
+            ...(result.errors.length && { error: result.errors.join("\n") }),
+          });
+          return { table: name, ...result };
+        }),
+      );
+      await removeParts(project, version).catch((error) => log("merger", "Cleanup failed", { error: errorText(error) }));
+      return { merged };
+    })
     .addEdge(START, "guardrail")
     .addEdge("guardrail", "understand")
     .addConditionalEdges("understand", ({ intake }) => (intake.reply || intake.question ? END : "research"), ["research", END])
     .addEdge("research", "plan")
     .addConditionalEdges("plan", ({ batches }) => batches.map((b) => new Send("generator", b)), ["generator"])
-    .addEdge("generator", END)
+    .addEdge("generator", "merger")
+    .addEdge("merger", END)
     .compile();
 }
 
@@ -224,9 +271,9 @@ export async function runPipeline(
       tables: state.dataset.tables.map((t) => ({
         name: t.name,
         requestedRows: t.rows,
-        writtenRows: state.results.filter((r) => r.table === t.name).reduce((sum, r) => sum + r.written, 0),
+        writtenRows: state.merged.find((m) => m.table === t.name)!.written,
       })),
-      errors: state.results.flatMap((r) => (r.error ? [r.error] : [])),
+      errors: [...state.results.flatMap((r) => (r.error ? [r.error] : [])), ...state.merged.flatMap((m) => m.errors)],
     };
     const summary = `Created ${result.version}: ${result.tables.map((t) => `${t.name} ${t.writtenRows} rows`).join(", ")}`;
     const updated: Conversation = {
