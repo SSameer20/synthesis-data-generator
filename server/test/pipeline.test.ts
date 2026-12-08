@@ -10,11 +10,17 @@ import type { Column, Dataset } from "../src/pipeline/schema.js";
 // storage.ts reads DATA_DIR on import, so set it before loading the pipeline.
 const dir = await mkdtemp(path.join(tmpdir(), "pipeline-"));
 process.env.DATA_DIR = dir;
+process.env.API_CONFIG = path.join(dir, ".api.config.json");
+delete process.env.OPENAI_API_KEY;
+delete process.env.GEMINI_API_KEY;
 const pipeline = await import("../src/pipeline/orchestrator.js");
 const { redactPii } = await import("../src/pipeline/guardrail.js");
 const { checkCell, findSchemaProblems } = await import("../src/pipeline/schema.js");
 const { createProject, projectExists, renameProject } = await import("../src/pipeline/storage.js");
 const { listFiles, parseCsv, readCsvPage, resolveDataFile } = await import("../src/pipeline/files.js");
+const chats = await import("../src/conversations.js");
+const { extractFile } = await import("../src/attachments.js");
+const settings = await import("../src/settings.js");
 after(() => rm(dir, { recursive: true }));
 
 /** Sends one message and expects data back. */
@@ -63,7 +69,7 @@ const dataset: Dataset = {
   ],
 };
 
-const plainIntake: Intake = { request: "rewritten", question: null, tables: [], removed: [] };
+const plainIntake: Intake = { request: "rewritten", question: null, reply: null, tables: [], removed: [] };
 
 function fakeLlm(overrides: { allowed?: boolean; failText?: boolean; intake?: Partial<Intake>; datasets?: Dataset[] } = {}) {
   let calls = 0;
@@ -227,4 +233,58 @@ test("rename: unique ignoring case, valid names only", async () => {
   await assert.rejects(renameProject(b, "../x"));
   assert.equal(await projectExists("my shop"), true);
   assert.equal(await projectExists(a), false);
+});
+
+async function chat(text: string, ask: AskLlm, existing?: Parameters<typeof chats.sendMessage>[1], project?: string) {
+  const conversation = await chats.sendMessage({ text, project, attachments: [] }, existing, ask);
+  await assert.rejects(chats.sendMessage({ text, attachments: [] }, conversation, ask), chats.BusyError);
+  while (chats.isRunning(conversation)) await new Promise((resolve) => setTimeout(resolve, 5));
+  return { conversation, reply: conversation.messages.at(-1) as InstanceType<any> };
+}
+
+test("conversations: saved with activity, follow-ups keep the project, @ switches it, rename updates it", async () => {
+  const first = await chat("users for jo@corp.com", fakeLlm().ask);
+  const { conversation } = first;
+  assert.equal(first.reply.status, "done");
+  const writes = first.reply.activity.filter((a: any) => a.tool === "write_rows");
+  assert.deepEqual(writes.map((a: any) => a.params.rows).sort(), [10_000, 10_000, 2500]);
+
+  const thanks = await chat("thanks", fakeLlm({ intake: { reply: "You're welcome." } }).ask, conversation);
+  assert.deepEqual([thanks.reply.status, thanks.reply.text, thanks.reply.project], ["replied", "You're welcome.", first.reply.project]);
+
+  const other = await createProject();
+  assert.equal((await chat("users", fakeLlm({ datasets: [small()] }).ask, conversation, other)).reply.project, other);
+  await renameProject(other, "Tagged");
+  chats.renameInConversations(other, "Tagged");
+
+  const saved = await readFile(path.join(dir, "conversation.json"), "utf8");
+  assert.doesNotMatch(saved, /corp/);
+  const [stored] = JSON.parse(saved);
+  assert.equal(stored.project, "Tagged");
+  assert.equal(stored.messages.length, 6);
+  assert.equal(stored.messages[5].result.project, "Tagged");
+  assert.ok(!(await listFiles()).some((n) => n.name === "conversation.json"));
+});
+
+test("attachments: sample data is shortened, column lists are not, bad files are refused", async () => {
+  const lines = (header: string) => Buffer.from(`\uFEFF${header}\n` + Array.from({ length: 100 }, (_, i) => `row${i},x`).join("\n"));
+  assert.match((await extractFile("a.csv", lines("name,city"))).text, /^name \| city\n[^]*row4 \| x\n\(first 5 of 100 rows\)$/);
+  assert.match((await extractFile("a.CSV", lines("Column Name,Type"))).text, /row99/);
+  assert.equal((await extractFile("a.json", Buffer.from('{ "a": 1 }'))).text, '{"a":1}');
+  assert.equal((await extractFile("a.txt", Buffer.from("x".repeat(30_000)))).truncated, true);
+  await assert.rejects(extractFile("a.json", Buffer.from("{")), /could not be read/);
+  await assert.rejects(extractFile("a.pdf", Buffer.from("nope")), /could not be read/);
+  await assert.rejects(extractFile("a.xlsx", Buffer.from("nope")), /could not be read/);
+  await assert.rejects(extractFile("a.exe", Buffer.from("x")), /Use a json/);
+});
+
+test("settings: keys are kept per provider and never sent back", () => {
+  settings.saveSettings({ provider: "openai", apiKey: "openai-key-1111" });
+  settings.saveSettings({ provider: "gemini", apiKey: "gemini-key-2222" });
+  assert.equal(settings.getLlmConfig().apiKey, "gemini-key-2222");
+  assert.doesNotMatch(JSON.stringify(settings.getPublicSettings()), /key-/);
+  settings.saveSettings({ provider: "gemini", apiKey: null });
+  assert.equal(settings.getLlmConfig().apiKey, undefined);
+  settings.saveSettings({ provider: "openai" });
+  assert.equal(settings.getLlmConfig().apiKey, "openai-key-1111");
 });

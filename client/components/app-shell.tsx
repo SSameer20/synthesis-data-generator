@@ -1,0 +1,154 @@
+"use client";
+
+import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { errorMessage, filePage, getConversations, getFiles, type Attachment, type ConversationSummary, type FileNode, type Status } from "@/lib/api";
+import { FileTree } from "./file-tree";
+import { Icon, Logo } from "./icons";
+import { RenameDialog } from "./rename-dialog";
+
+const REFRESH_MS = 2000;
+
+export interface Draft {
+  text: string;
+  project?: string;
+  attachments: Attachment[];
+}
+
+interface Shell {
+  projects: string[];
+  refresh: () => Promise<void>;
+  /** Changes when a project is renamed, so an open chat can reload. */
+  renames: number;
+  /** Unsent messages by conversation id, kept while browsing other pages. */
+  drafts: RefObject<Map<string, Draft>>;
+}
+
+const ShellContext = createContext<Shell | null>(null);
+export const useShell = () => useContext(ShellContext)!;
+
+const STATUS: Record<Status, { shape: string; label: string }> = {
+  running: { shape: "circle", label: "In progress" },
+  needs_input: { shape: "triangle", label: "Waiting for your answer" },
+  replied: { shape: "star", label: "Done" },
+  done: { shape: "star", label: "Done" },
+  partial: { shape: "square", label: "Some rows failed" },
+  rejected: { shape: "square", label: "Blocked" },
+  failed: { shape: "square", label: "Failed" },
+};
+
+export function AppShell({ children }: { children: ReactNode }) {
+  const pathname = usePathname();
+  const router = useRouter();
+  const [files, setFiles] = useState<FileNode[] | null>(null);
+  const [conversations, setConversations] = useState<ConversationSummary[] | null>(null);
+  const [error, setError] = useState("");
+  const [renaming, setRenaming] = useState<string | null>(null);
+  const [renames, setRenames] = useState(0);
+  const [collapsed, setCollapsed] = useState(false);
+  const [open, setOpen] = useState({ chats: true, data: true });
+  const drafts = useRef(new Map<string, Draft>());
+
+  const refresh = useCallback(async () => {
+    try {
+      const [newFiles, newConversations] = await Promise.all([getFiles(), getConversations()]);
+      setFiles(newFiles);
+      setConversations(newConversations);
+      setError("");
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+  }, []);
+
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+
+  // Keep the status marks live, also for chats that are not open.
+  const running = conversations?.some((c) => c.status === "running") ?? false;
+  useEffect(() => {
+    if (!running) return;
+    const timer = setInterval(refresh, REFRESH_MS);
+    return () => clearInterval(timer);
+  }, [running, refresh]);
+
+  // On phones the open sidebar covers the page, so close it after each choice.
+  useEffect(() => {
+    if (window.matchMedia("(max-width: 720px)").matches) setCollapsed(true);
+  }, [pathname]);
+
+  const projects = files?.map((f) => f.name) ?? [];
+  const selected = pathname.startsWith("/files/") ? pathname.slice(7).split("/").map(decodeURIComponent).join("/") : null;
+
+  function toggle(section: "chats" | "data") {
+    setOpen({ ...open, [section]: collapsed || !open[section] });
+    setCollapsed(false);
+  }
+
+  function handleRenamed(from: string, to: string) {
+    setRenaming(null);
+    for (const draft of drafts.current.values()) if (draft.project === from) draft.project = to;
+    setRenames(renames + 1);
+    if (selected?.startsWith(`${from}/`)) router.replace(filePage(to + selected.slice(from.length)));
+    void refresh();
+  }
+
+  return (
+    <ShellContext value={{ projects, refresh, renames, drafts }}>
+      <div className={`shell ${collapsed ? "collapsed" : ""}`}>
+        <aside className="sidebar">
+          <div className="brand">
+            <Link href="/" aria-label="Synthesis, new chat"><span className="brand-mark"><Logo /></span><span className="label">Synthesis</span></Link>
+            <button className="icon-button" aria-label={collapsed ? "Open sidebar" : "Collapse sidebar"} aria-expanded={!collapsed} onClick={() => setCollapsed(!collapsed)}>
+              <Icon name="panel" />
+            </button>
+          </div>
+          <Link href="/" className="new-chat" title="New chat"><span className="label">New chat</span><Icon name="plus" /></Link>
+
+          <nav className="sections" aria-label="Main">
+            {error && <p className="hint error-text label">{error}</p>}
+            <SectionButton icon="chat" title="Chats" open={open.chats} onClick={() => toggle("chats")} />
+            {open.chats && (
+              <ul className="branch chats">
+                {conversations?.map((c) => (
+                  <li key={c.id}>
+                    <Link href={`/${c.id}`} className={pathname === `/${c.id}` ? "active" : ""} aria-current={pathname === `/${c.id}` ? "page" : undefined} title={c.title}>
+                      <span className={`shape ${STATUS[c.status].shape}`} role="img" aria-label={STATUS[c.status].label} title={STATUS[c.status].label} />
+                      <span className="ellipsis">{c.title}</span>
+                    </Link>
+                  </li>
+                ))}
+                {conversations?.length === 0 && <li className="hint">No chats yet.</li>}
+              </ul>
+            )}
+            <hr />
+            <SectionButton icon="data" title="Data" open={open.data} onClick={() => toggle("data")} />
+            {open.data && (
+              <div className="branch tree">
+                <FileTree nodes={files ?? []} selected={selected} onRename={setRenaming} />
+                {files?.length === 0 && <p className="hint">No datasets yet.</p>}
+              </div>
+            )}
+          </nav>
+
+          <Link href="/settings" className={`section-button ${pathname === "/settings" ? "active" : ""}`} title="Settings">
+            <Icon name="settings" /><span className="label">Settings</span>
+          </Link>
+        </aside>
+        <main className="main">{children}</main>
+      </div>
+      {renaming && (
+        <RenameDialog project={renaming} projects={projects} onRenamed={(name) => handleRenamed(renaming, name)} onClose={() => setRenaming(null)} />
+      )}
+    </ShellContext>
+  );
+}
+
+function SectionButton({ icon, title, open, onClick }: { icon: "chat" | "data"; title: string; open: boolean; onClick: () => void }) {
+  return (
+    <button className="section-button" aria-expanded={open} title={title} onClick={onClick}>
+      <Icon name={icon} /><span className="label">{title}</span><Icon name="chevron" className="chevron label" />
+    </button>
+  );
+}

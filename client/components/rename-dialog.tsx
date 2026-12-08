@@ -19,7 +19,9 @@ export function RenameDialog({ project, projects, onRenamed, onClose }: Props) {
   const [saving, setSaving] = useState(false);
   const [serverError, setServerError] = useState("");
 
-  useEffect(() => dialog.current?.showModal(), []);
+  useEffect(() => {
+    dialog.current?.showModal();
+  }, []);
 
   const name = value.trim();
   const taken = projects.some((p) => p !== project && p.toLowerCase() === name.toLowerCase());

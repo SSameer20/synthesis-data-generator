@@ -50,11 +50,77 @@ export interface RunResult {
   errors: string[];
 }
 
-export type Run =
-  | { status: "running"; step: "guardrail" | "intake" | "research" | "generate" }
-  | { status: "needs_input"; question: string }
-  | { status: "done" | "partial"; result: RunResult }
-  | { status: "rejected" | "failed"; error: string };
+export interface Activity {
+  time: string;
+  agent: string;
+  event: string;
+  tool?: string;
+  params?: Record<string, unknown>;
+  model?: string;
+  tokens?: number;
+  durationMs?: number;
+  error?: string;
+}
+
+export interface UserMessage {
+  id: string;
+  role: "user";
+  time: string;
+  text: string;
+  project?: string;
+  attachments: { name: string; size: number }[];
+}
+
+export type Status = "running" | "needs_input" | "replied" | "done" | "partial" | "rejected" | "failed";
+
+export interface AssistantMessage {
+  id: string;
+  role: "assistant";
+  time: string;
+  finishedAt?: string;
+  project: string;
+  status: Status;
+  step: "guardrail" | "intake" | "research" | "generate";
+  text: string;
+  result?: RunResult;
+  activity: Activity[];
+}
+
+export interface Conversation {
+  id: string;
+  title: string;
+  project: string;
+  messages: (UserMessage | AssistantMessage)[];
+}
+
+export interface ConversationSummary {
+  id: string;
+  title: string;
+  updatedAt: string;
+  status: Status;
+}
+
+export interface Attachment {
+  name: string;
+  size: number;
+  text: string;
+  truncated: boolean;
+}
+
+export interface MessageInput {
+  text: string;
+  project?: string;
+  attachments: Attachment[];
+}
+
+export type Provider = "openai" | "gemini";
+
+export interface Settings {
+  provider: Provider;
+  providers: Record<Provider, { model: string; savedKey: string | null; hasServerKey: boolean }>;
+}
+
+export const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, init);
@@ -75,14 +141,28 @@ export const getTable = (path: string, page: number, search: string, signal: Abo
 
 export const getSchema = (path: string, signal: AbortSignal) => request<Schema>(rawFileUrl(path), { signal });
 
-export const getRun = (id: string) => request<Run>(`/api/runs/${id}`);
+const sendJson = <T>(method: string, url: string, body: unknown) =>
+  request<T>(url, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 
-export const startRun = (prompt: string, project?: string) =>
-  request<{ runId: string; project: string }>("/api/runs", {
+export const getConversations = () => request<ConversationSummary[]>("/api/conversations");
+
+export const getConversation = (id: string) => request<Conversation>(`/api/conversations/${encodeURIComponent(id)}`);
+
+/** Without an id, starts a new conversation. */
+export const sendMessage = (message: MessageInput, id?: string) =>
+  sendJson<Conversation>("POST", id ? `/api/conversations/${id}/messages` : "/api/conversations", message);
+
+export const uploadAttachment = (file: File) =>
+  request<Attachment>(`/api/attachments?${query({ name: file.name })}`, {
     method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ prompt, project }),
+    // A fixed type, so the server does not parse .json files as a request body.
+    headers: { "content-type": "application/octet-stream" },
+    body: file,
   });
+
+export const getSettings = () => request<Settings>("/api/settings");
+
+export const saveSettings = (provider: Provider, apiKey?: string | null) => sendJson<Settings>("PUT", "/api/settings", { provider, apiKey });
 
 export async function getLogs(path: string, signal: AbortSignal): Promise<LogEntry[]> {
   const res = await fetch(rawFileUrl(path), { signal, cache: "no-store" });
@@ -91,8 +171,7 @@ export async function getLogs(path: string, signal: AbortSignal): Promise<LogEnt
 }
 
 export const renameProject = (project: string, name: string) =>
-  request<{ name: string }>(`/api/projects/${encodeURIComponent(project)}`, {
-    method: "PATCH",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ name }),
-  });
+  sendJson<{ name: string }>("PATCH", `/api/projects/${encodeURIComponent(project)}`, { name });
+
+/** Page that shows a data file. */
+export const filePage = (path: string) => `/files/${path.split("/").map(encodeURIComponent).join("/")}`;

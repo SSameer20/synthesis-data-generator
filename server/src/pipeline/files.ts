@@ -25,7 +25,8 @@ export async function listFiles(folder = ""): Promise<FileNode[]> {
   });
   return Promise.all(
     entries
-      .filter((e) => !e.name.startsWith("."))
+      // Top-level files, such as conversation.json, are not part of a project.
+      .filter((e) => !e.name.startsWith(".") && (folder || e.isDirectory()))
       .sort((a, b) => Number(b.isDirectory()) - Number(a.isDirectory()) || a.name.localeCompare(b.name, "en", { numeric: true }))
       .map(async (e) => {
         const child = folder ? `${folder}/${e.name}` : e.name;

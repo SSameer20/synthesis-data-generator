@@ -1,15 +1,50 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { getLogs, type LogEntry } from "@/lib/api";
+import { Fragment, useEffect, useState } from "react";
+import { errorMessage, getLogs, type LogEntry } from "@/lib/api";
+import { formatDuration } from "@/lib/format";
 import { FileHeader } from "./file-header";
+import { Icon } from "./icons";
 
-const formatValue = (value: unknown) => (typeof value === "string" ? value : JSON.stringify(value, null, 2));
+const LABELS: Record<string, string> = {
+  durationMs: "Duration",
+  inputTokens: "Input tokens",
+  outputTokens: "Output tokens",
+  cachedTokens: "Cached tokens",
+  reasoningTokens: "Reasoning tokens",
+};
+const label = (key: string) => LABELS[key] ?? key[0].toUpperCase() + key.slice(1);
+
+const formatDate = (time: string) =>
+  new Date(time).toLocaleString("en", { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit" });
+
+const number = (value: unknown) => (value === undefined ? "—" : Number(value).toLocaleString("en"));
+
+function badgeColor({ event, data }: LogEntry): string {
+  if (data.error || /failed|rejected/i.test(event)) return "red";
+  if (/sent back|clarification|waiting/i.test(event)) return "amber";
+  if (event === "LLM call") return "violet";
+  return data.tool || event === "Run finished" ? "green" : "grey";
+}
+
+/** LLM replies are stored as JSON text; indent them for reading. Cut-off ones stay as they are. */
+function formatBlock(value: unknown): string {
+  if (typeof value !== "string") return JSON.stringify(value, null, 2);
+  try {
+    return JSON.stringify(JSON.parse(value), null, 2);
+  } catch {
+    return value;
+  }
+}
+
+const isShort = (value: unknown) => value === null || typeof value !== "object" && String(value).length <= 60 && !String(value).startsWith("{");
 
 export function LogPreview({ path }: { path: string }) {
   const [entries, setEntries] = useState<LogEntry[] | null>(null);
   const [error, setError] = useState("");
   const [reload, setReload] = useState(0);
+  // By position in the file, which stays the same when lines are added.
+  const [open, setOpen] = useState<ReadonlySet<number>>(new Set());
 
   useEffect(() => {
     const abort = new AbortController();
@@ -19,45 +54,71 @@ export function LogPreview({ path }: { path: string }) {
         setError("");
       },
       (e) => {
-        if (!abort.signal.aborted) setError(e instanceof Error ? e.message : String(e));
+        if (!abort.signal.aborted) setError(errorMessage(e));
       },
     );
     return () => abort.abort();
   }, [path, reload]);
 
-  const tokens = entries?.reduce((sum, e) => sum + Number(e.data.inputTokens ?? 0) + Number(e.data.outputTokens ?? 0), 0) ?? 0;
+  function toggle(index: number) {
+    const next = new Set(open);
+    if (!next.delete(index)) next.add(index);
+    setOpen(next);
+  }
+
+  const sum = (key: string) => entries?.reduce((total, e) => total + Number(e.data[key] ?? 0), 0) ?? 0;
+  const detail = `${number(entries?.length)} entries, ${number(sum("inputTokens"))} input tokens, ${number(sum("outputTokens"))} output tokens. Newest first.`;
 
   return (
-    <section>
-      <FileHeader
-        path={path}
-        detail={entries ? `${entries.length.toLocaleString("en")} entries, ${tokens.toLocaleString("en")} tokens used` : "Loading"}
-      />
-      <p><button className="text-button" onClick={() => setReload(reload + 1)}>Refresh log</button></p>
+    <section className="file-view">
+      <FileHeader path={path} detail={entries ? detail : error ? "" : "Loading"}>
+        <button className="button" onClick={() => setReload(reload + 1)}>Refresh</button>
+      </FileHeader>
       {error && <p className="notice error">{error}</p>}
-      <ol className="log">
-        {entries?.map((entry, i) => (
-          <li key={i}>
-            {entry.event === "Run started" && <h2>{new Date(entry.time).toLocaleString()}</h2>}
-            <details>
-              <summary>
-                <time className="muted" dateTime={entry.time}>{new Date(entry.time).toLocaleTimeString()}</time>
-                <span className="muted">{entry.agent}</span>
-                <span className={/failed|rejected/i.test(entry.event) ? "error-text" : ""}>{entry.event}</span>
-                <span className="muted log-note">
-                  {entry.data.durationMs !== undefined && `${(Number(entry.data.durationMs) / 1000).toFixed(1)} s`}
-                </span>
-              </summary>
-              <dl>
-                {Object.entries(entry.data).map(([key, value]) => (
-                  <div key={key}><dt>{key}</dt><dd>{formatValue(value)}</dd></div>
-                ))}
-                <div><dt>runId</dt><dd>{entry.runId}</dd></div>
-              </dl>
-            </details>
-          </li>
-        ))}
-      </ol>
+      {entries && (
+        <div className="table-wrap" tabIndex={0} aria-label="Log entries">
+          <table className="log">
+            <thead>
+              <tr><th /><th>Date &amp; time</th><th>Event</th><th>Agent</th><th>Tool or model</th><th className="number">Input tokens</th><th className="number">Output tokens</th><th className="number">Duration</th></tr>
+            </thead>
+            <tbody>
+              {entries.map((entry, i) => (
+                <Fragment key={i}>
+                  <tr className="log-row" onClick={() => toggle(i)}>
+                    <td><button className="icon-button" aria-label={`Details of ${entry.event}`} aria-expanded={open.has(i)}><Icon name="chevron" className="chevron" /></button></td>
+                    <td>{formatDate(entry.time)}</td>
+                    <td><span className={`badge ${badgeColor(entry)}`}>{entry.event}</span></td>
+                    <td>{entry.agent}</td>
+                    <td>{String(entry.data.tool ?? entry.data.model ?? "—")}</td>
+                    <td className="number">{number(entry.data.inputTokens)}</td>
+                    <td className="number">{number(entry.data.outputTokens)}</td>
+                    <td className="number">{entry.data.durationMs === undefined ? "—" : formatDuration(Number(entry.data.durationMs))}</td>
+                  </tr>
+                  {open.has(i) && <tr className="log-details"><td colSpan={8}><Details entry={entry} /></td></tr>}
+                </Fragment>
+              )).reverse()}
+            </tbody>
+          </table>
+        </div>
+      )}
     </section>
+  );
+}
+
+function Details({ entry }: { entry: LogEntry }) {
+  const { params, ...data } = entry.data;
+  const all = Object.entries(data);
+  const fields: [string, unknown][] = [
+    ["Timestamp", entry.time],
+    ["Run ID", entry.runId || "—"],
+    ["Agent", entry.agent],
+    ...all.filter(([, v]) => isShort(v)).map(([k, v]): [string, unknown] => [label(k), k === "durationMs" ? formatDuration(Number(v)) : v ?? "—"]),
+  ];
+  const blocks = [...(params ? [["parameters", params] as const] : []), ...all.filter(([, v]) => !isShort(v))];
+  return (
+    <div className="details-card">
+      <dl>{fields.map(([key, value]) => <div key={key}><dt>{key}</dt><dd>{String(value)}</dd></div>)}</dl>
+      {blocks.map(([key, value]) => <div key={key}><h3>{label(key)}</h3><pre tabIndex={0}>{formatBlock(value)}</pre></div>)}
+    </div>
   );
 }

@@ -1,6 +1,7 @@
+import type { ReactNode } from "react";
 import { rawFileUrl } from "@/lib/api";
 
-export function FileHeader({ path, detail }: { path: string; detail: string }) {
+export function FileHeader({ path, detail, children }: { path: string; detail: string; children?: ReactNode }) {
   const parts = path.split("/");
   const name = parts.pop()!;
   return (
@@ -10,7 +11,10 @@ export function FileHeader({ path, detail }: { path: string; detail: string }) {
         <h1>{name}</h1>
         <p className="muted">{detail}</p>
       </div>
-      <a className="button" href={rawFileUrl(path)} download={name}>Download</a>
+      <div className="file-actions">
+        {children}
+        <a className="button" href={rawFileUrl(path)} download={name}>Download</a>
+      </div>
     </header>
   );
 }

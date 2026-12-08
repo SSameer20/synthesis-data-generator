@@ -1,0 +1,192 @@
+import { randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { redactPii, RejectedError } from "./pipeline/guardrail.js";
+import { askModel, type AskLlm } from "./pipeline/llm.js";
+import type { LogEntry } from "./pipeline/log.js";
+import { runPipeline, type RunResult, type Step } from "./pipeline/orchestrator.js";
+import { createProject, DATA_DIR, projectExists } from "./pipeline/storage.js";
+
+/** One LLM or tool call, shown as activity under a reply. Full details are in the project's logs.jsonl. */
+export interface Activity {
+  time: string;
+  agent: string;
+  event: string;
+  tool?: string;
+  params?: Record<string, unknown>;
+  model?: string;
+  tokens?: number;
+  durationMs?: number;
+  error?: string;
+}
+
+interface UserMessage {
+  id: string;
+  role: "user";
+  time: string;
+  /** PII is redacted, as in the logs. */
+  text: string;
+  /** Project tagged with @. */
+  project?: string;
+  attachments: { name: string; size: number }[];
+}
+
+export interface AssistantMessage {
+  /** Also the run id in logs.jsonl. */
+  id: string;
+  role: "assistant";
+  time: string;
+  finishedAt?: string;
+  project: string;
+  /** "partial" means some batches failed, so foreign keys may point to missing rows. */
+  status: "running" | "needs_input" | "replied" | "done" | "partial" | "rejected" | "failed";
+  step: Step;
+  /** A question, an answer or an error. */
+  text: string;
+  result?: RunResult;
+  activity: Activity[];
+}
+
+export interface Conversation {
+  id: string;
+  title: string;
+  /** Project that messages without a tag go to. */
+  project: string;
+  createdAt: string;
+  updatedAt: string;
+  messages: (UserMessage | AssistantMessage)[];
+}
+
+export interface MessageInput {
+  text: string;
+  project?: string;
+  attachments: { name: string; size: number; text: string }[];
+}
+
+const FILE = path.join(DATA_DIR, "conversation.json");
+const conversations = new Map<string, Conversation>();
+
+const lastReply = (c: Conversation) => c.messages.at(-1) as AssistantMessage;
+
+if (existsSync(FILE)) {
+  for (const c of JSON.parse(readFileSync(FILE, "utf8")) as Conversation[]) {
+    const reply = lastReply(c);
+    if (reply.status === "running") {
+      Object.assign(reply, { status: "failed", text: "The server restarted during this run. Send the request again.", finishedAt: new Date().toISOString() });
+    }
+    conversations.set(c.id, c);
+  }
+}
+
+/** Synchronous, so parallel updates cannot overwrite each other. The rename keeps the file whole if we crash. */
+function save() {
+  mkdirSync(DATA_DIR, { recursive: true });
+  writeFileSync(`${FILE}.tmp`, JSON.stringify([...conversations.values()], null, 2));
+  renameSync(`${FILE}.tmp`, FILE);
+}
+
+export const getConversation = (id: string) => conversations.get(id);
+
+export const listConversations = () =>
+  [...conversations.values()]
+    .map((c) => ({ id: c.id, title: c.title, updatedAt: c.updatedAt, status: lastReply(c).status }))
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+
+export const isRunning = (c: Conversation) => lastReply(c).status === "running";
+
+/** A busy project cannot start another run or be renamed. */
+export const isBusy = (project: string) => [...conversations.values()].some((c) => isRunning(c) && lastReply(c).project === project);
+
+/** Keeps links working after a project is renamed. */
+export function renameInConversations(from: string, to: string) {
+  for (const c of conversations.values()) {
+    for (const item of [c, ...c.messages, ...c.messages.flatMap((m) => (m.role === "assistant" && m.result ? [m.result] : []))]) {
+      if (item.project === from) item.project = to;
+    }
+  }
+  save();
+}
+
+/** Adds a user message and starts the pipeline in the background. Creates the conversation when none is given. */
+export async function sendMessage(input: MessageInput, existing?: Conversation, ask: AskLlm = askModel): Promise<Conversation> {
+  const { attachments } = input;
+  const files = attachments.map(({ name, size }) => ({ name: redactPii(name), size }));
+  const text = redactPii(input.text);
+  // Without a tag, follow-ups stay on the conversation's project and a new chat gets a new one.
+  let project = input.project ?? existing?.project;
+  if (!project || !(await projectExists(project))) project = await createProject();
+
+  // No await from here until the run is registered, so two requests cannot both pass the check.
+  if (isBusy(project) || (existing && isRunning(existing))) throw new BusyError();
+  const time = new Date().toISOString();
+  const conversation: Conversation = existing ?? {
+    id: randomUUID(),
+    title: (text || files[0].name).replace(/\s+/g, " ").slice(0, 60),
+    project,
+    createdAt: time,
+    updatedAt: time,
+    messages: [],
+  };
+  const reply: AssistantMessage = { id: randomUUID(), role: "assistant", time, project, status: "running", step: "guardrail", text: "", activity: [] };
+  conversation.messages.push({ id: randomUUID(), role: "user", time, text, project: input.project, attachments: files }, reply);
+  conversation.project = project;
+  conversation.updatedAt = time;
+  conversations.set(conversation.id, conversation);
+  save();
+
+  const prompt = [input.text || "Create a dataset from the attached files.", ...attachments.map((a) => `Attached file "${a.name}":\n${a.text}`)].join("\n\n");
+  void run(conversation, reply, prompt, files, ask);
+  return conversation;
+}
+
+export class BusyError extends Error {
+  constructor() {
+    super("This project is already generating data. Wait for it to finish.");
+  }
+}
+
+async function run(conversation: Conversation, reply: AssistantMessage, prompt: string, files: { name: string; size: number }[], ask: AskLlm) {
+  let outcome: Partial<AssistantMessage>;
+  try {
+    const result = await runPipeline({ project: reply.project, prompt, files, runId: reply.id }, ask, {
+      onStep: (step) => (reply.step = step),
+      onLog: (entry) => {
+        addActivity(reply.activity, entry);
+        save();
+      },
+    });
+    if ("question" in result) outcome = { status: "needs_input", text: result.question };
+    else if ("reply" in result) outcome = { status: "replied", text: result.reply };
+    else outcome = { status: result.result.errors.length ? "partial" : "done", result: result.result };
+  } catch (error) {
+    if (!(error instanceof RejectedError)) console.error(`Run ${reply.id} failed`, error);
+    outcome = { status: error instanceof RejectedError ? "rejected" : "failed", text: error instanceof Error ? error.message : String(error) };
+  }
+  Object.assign(reply, outcome, { finishedAt: new Date().toISOString() });
+  conversation.updatedAt = reply.finishedAt!;
+  save();
+}
+
+/** Keeps LLM and tool calls. Batches written to the same file become one entry. */
+function addActivity(activity: Activity[], { time, agent, event, data }: LogEntry) {
+  const isLlm = event.startsWith("LLM call");
+  if (!isLlm && !data.tool) return;
+  const params = data.params as Record<string, unknown> | undefined;
+  if (data.tool === "write_rows" && !data.error) {
+    const same = activity.find((a) => a.tool === "write_rows" && !a.error && a.params!.file === params!.file);
+    if (same) {
+      same.params!.rows = Number(same.params!.rows) + Number(params!.rows);
+      same.durationMs = Number(same.durationMs) + Number(data.durationMs);
+      return;
+    }
+  }
+  activity.push({
+    time, agent, event,
+    tool: data.tool as string | undefined,
+    params: params && (data.tool === "write_rows" ? { file: params.file, rows: params.rows } : params),
+    model: data.model as string | undefined,
+    tokens: isLlm ? Number(data.inputTokens ?? 0) + Number(data.outputTokens ?? 0) : undefined,
+    durationMs: data.durationMs as number | undefined,
+    error: data.error as string | undefined,
+  });
+}

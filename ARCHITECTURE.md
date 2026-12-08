@@ -3,31 +3,36 @@
 ## Dataset pipeline (`server/src/pipeline/`, LangGraph)
 
 ```
-POST /api/runs -> guardrail -> intake -> (question for user) or research -> plan -> generator x N (5 in parallel) -> CSV files
+message -> guardrail -> intake -> (question or reply to user) or research -> plan -> generator x N (5 in parallel) -> CSV files
 ```
 
 | Step | File | Does |
 | --- | --- | --- |
 | guardrail | `guardrail.ts` | Redacts PII (email, card, IP, SSN, phone), then LLM blocks prompt injection |
-| intake | `intake.ts` | One LLM call: rewrites the request (typos, vague words), lists columns the user gave, asks a question if it cannot proceed |
+| intake | `intake.ts` | One LLM call: rewrites the request (typos, vague words), lists columns the user gave, asks a question if it cannot proceed, or just replies ("thanks") |
 | research | `research.ts`, `schema.ts` | LLM writes tables, keys, constraints, string templates, row counts; code validates and sends problems back |
 | plan | `orchestrator.ts` | Creates the version folder, splits tables into 1000-row batches |
 | generator | `generator.ts` | Reads the version schema, fills rows in code, appends to CSV. One LLM call per table that has free text |
 
 - Tokens do not grow with rows: code fills keys, numbers, dates, categories and templated strings (`template.ts`, faker).
 - The LLM writes free text once per table: `TEXT_POOL_ROWS` (default 50) rows, reused in larger tables. Tables up to 20 rows with categories or numbers are LLM-written too.
-- `llm.ts` calls OpenAI (`OPENAI_API_KEY`; `OPENAI_MODEL`, default `gpt-6-luna`) and retries on rate limits.
+- `llm.ts` calls the provider chosen in Settings (`settings.ts`, `agent/model.ts`): OpenAI (`OPENAI_MODEL`, default `gpt-6-luna`) or Gemini (`GEMINI_MODEL`, default `gemini-3.5-flash-lite`). A key saved in `server/api.config.json` (git-ignored) wins over `.env`; read on every call.
 - Limit: 100,000 rows per run.
 - `required.ts`: a schema that drops a user's column, or an existing column not asked to be removed, is sent back. Only optional columns (and foreign keys) may be empty.
-- `conversation.ts`: state per project. The answer to a question is the next message, so it survives restarts. At most 2 questions in a row. Finished conversations over 6000 characters are summarized.
-- `log.ts`: logs hold redacted text only.
+- `conversation.ts`: agent memory per project. The answer to a question is the next message, so it survives restarts. At most 2 questions in a row. Finished conversations over 6000 characters are summarized.
+- `log.ts`: every LLM call (model, tokens, instructions, input, output) and tool call (`data.tool`, `data.params`). Redacted text only.
+
+Outside the pipeline:
+- `conversations.ts`: chats shown in the dashboard, saved in `data/conversation.json` with messages, times and tool activity. A new chat creates a project; follow-ups stay on it; an @ tag switches project.
+- `attachments.ts`: turns json, csv, xlsx, txt and pdf files into text (max 20,000 characters). Large sample sheets send 5 rows; sheets that list columns are sent whole.
 
 ```
 data/                  (git-ignored, override with DATA_DIR)
+  conversation.json    all chats
   project-ab12cd34/
     schema.json        latest schema
     logs.jsonl         every agent step and LLM call
-    .state.json        conversation (hidden in the dashboard)
+    .state.json        agent memory (hidden in the dashboard)
     v1/
       schema.json      schema used for v1
       user.csv
@@ -36,8 +41,10 @@ data/                  (git-ignored, override with DATA_DIR)
 
 ## API
 
-- `POST /api/runs` `{ "prompt": "..." }`: new project. Add `"project": "project-..."` to create its next version. Returns `runId` and `project`. The same call answers a pending question.
-- `GET /api/runs/:id`: `running`, `needs_input` (has `question`), `done`, `partial` (some batches failed, FKs may point to missing rows), `rejected` or `failed`.
+- `POST /api/conversations` `{ text, project?, attachments? }`: new chat. `POST /api/conversations/:id/messages`: next message, also to answer a question.
+- `GET /api/conversations`, `GET /api/conversations/:id`: poll until the last message is not `running`. Other states: `needs_input`, `replied`, `done`, `partial` (some batches failed, FKs may point to missing rows), `rejected`, `failed`.
+- `POST /api/attachments?name=`: file as body (max 5 MB), returns its text to send with a message.
+- `GET`, `PUT /api/settings`: provider and key. Keys are never returned.
 - `PATCH /api/projects/:name` `{ "name": "..." }`: rename. 409 if the name is taken or the project is busy.
 - `GET /api/files`: data folder as a tree.
 - `GET /api/files/table?path=&page=&search=`: 50 parsed CSV rows.
@@ -45,4 +52,4 @@ data/                  (git-ignored, override with DATA_DIR)
 
 ## Dashboard (`client/`)
 
-Sidebar: Generate, and the data folder tree. Main area: prompt form with run progress, CSV table (search, paging, download) or schema view. No auth; demo only.
+`/` new chat, `/<conversation-id>` chat, `/files/<path>` CSV, schema or log view, `/settings`. Sidebar: chats with status marks, data folder tree. Light theme only. No auth; demo only.

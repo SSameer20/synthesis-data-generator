@@ -1,13 +1,14 @@
-import type { ReactAgent } from "langchain";
+import { createAgent } from "langchain";
+import { web_tools } from "../tools/tools.js";
+import { createChatModel } from "./model.js";
 
-export class Agent {
-  constructor(private readonly model: ReactAgent<any>) {}
-
-  /** Sends a single user prompt and returns the final reply text. */
-  async invoke(prompt: string): Promise<string> {
-    const result = await this.model.invoke({
-      messages: [{ role: "user", content: prompt }],
-    });
-    return result.messages.at(-1)?.text ?? "";
-  }
+/** Sends a single user prompt to the general assistant and returns the final reply text. */
+export async function askAssistant(prompt: string): Promise<string> {
+  const agent = createAgent({
+    model: createChatModel().model,
+    tools: Object.values(web_tools),
+    systemPrompt: "You are a helpful assistant. Be concise and accurate.",
+  });
+  const result = await agent.invoke({ messages: [{ role: "user", content: prompt }] });
+  return result.messages.at(-1)?.text ?? "";
 }

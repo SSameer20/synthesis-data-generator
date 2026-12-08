@@ -1,12 +1,12 @@
 "use client";
 
+import Link from "next/link";
 import { useState } from "react";
-import type { FileNode } from "@/lib/api";
+import { filePage, type FileNode } from "@/lib/api";
 
 interface Props {
   nodes: FileNode[];
   selected: string | null;
-  onSelect: (path: string) => void;
   /** Set on the top level only, where folders are projects. */
   onRename?: (project: string) => void;
 }
@@ -21,7 +21,7 @@ export function FileTree(props: Props) {
   );
 }
 
-function Folder({ node, selected, onSelect, onRename }: Props & { node: FileNode }) {
+function Folder({ node, selected, onRename }: Props & { node: FileNode }) {
   const [open, setOpen] = useState(false);
   // Open the folder when one of its files is selected from elsewhere, such as a run result.
   const [lastSelected, setLastSelected] = useState<string | null>(null);
@@ -42,19 +42,19 @@ function Folder({ node, selected, onSelect, onRename }: Props & { node: FileNode
           <button className="text-button rename" aria-label={`Rename ${node.name}`} onClick={() => onRename(node.name)}>Rename</button>
         )}
       </div>
-      {open && <FileTree nodes={node.children!} selected={selected} onSelect={onSelect} />}
+      {open && <FileTree nodes={node.children!} selected={selected} />}
     </>
   );
 }
 
-function File({ node, selected, onSelect }: Props & { node: FileNode }) {
+function File({ node, selected }: Props & { node: FileNode }) {
   const active = node.path === selected;
   return (
-    <button className={`tree-item file ${active ? "active" : ""}`} aria-current={active} onClick={() => onSelect(node.path)}>
+    <Link className={`tree-item file ${active ? "active" : ""}`} aria-current={active ? "page" : undefined} href={filePage(node.path)}>
       <svg viewBox="0 0 16 16" aria-hidden="true">
         {node.name.endsWith(".csv") ? <path d="M2 3h12v10H2zM2 6.5h12M2 10h12M6.5 3v10" /> : <path d="M4 2h5l3 3v9H4zM9 2v3h3" />}
       </svg>
       <span>{node.name}</span>
-    </button>
+    </Link>
   );
 }

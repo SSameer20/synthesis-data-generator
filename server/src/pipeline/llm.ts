@@ -1,12 +1,13 @@
 import type { AIMessage } from "@langchain/core/messages";
-import { ChatOpenAI } from "@langchain/openai";
 import type * as z from "zod";
-import { OPENAI_MODEL } from "../agent/openai.js";
+import { createChatModel } from "../agent/model.js";
 
 export interface LlmUsage {
   model: string;
   inputTokens?: number;
   outputTokens?: number;
+  cachedTokens?: number;
+  reasoningTokens?: number;
 }
 
 /** Asks the model for a reply that matches `schema`. Tests replace this with a fake. */
@@ -17,19 +18,24 @@ export type AskLlm = <T extends Record<string, any>>(
   onUsage?: (usage: LlmUsage) => void,
 ) => Promise<T>;
 
-let model: ChatOpenAI | undefined;
-
-export const askOpenAi: AskLlm = async (schema, system, user, onUsage) => {
-  // Created on first use so the server still starts without OPENAI_API_KEY.
-  // LangChain waits and retries on rate limits, and fails at once when credit runs out.
-  model ??= new ChatOpenAI({ model: OPENAI_MODEL, reasoning: { effort: "low" }, maxRetries: 5, timeout: 180_000 });
+export const askModel: AskLlm = async (schema, system, user, onUsage) => {
+  const { model, name } = createChatModel();
   const { raw, parsed } = await model
     .withStructuredOutput(schema, { name: "reply", method: "jsonSchema", strict: true, includeRaw: true })
-    .invoke([
-      { role: "system", content: system },
-      { role: "user", content: user },
-    ]);
+    .invoke(
+      [
+        { role: "system", content: system },
+        { role: "user", content: user },
+      ],
+      { signal: AbortSignal.timeout(600_000) },
+    );
   const usage = (raw as AIMessage).usage_metadata;
-  onUsage?.({ model: OPENAI_MODEL, inputTokens: usage?.input_tokens, outputTokens: usage?.output_tokens });
+  onUsage?.({
+    model: name,
+    inputTokens: usage?.input_tokens,
+    outputTokens: usage?.output_tokens,
+    cachedTokens: usage?.input_token_details?.cache_read,
+    reasoningTokens: usage?.output_token_details?.reasoning,
+  });
   return schema.parse(parsed);
 };

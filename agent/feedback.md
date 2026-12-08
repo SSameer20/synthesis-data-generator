@@ -60,3 +60,15 @@
 - **Conversation is compacted only after data is created.** By then all columns are in `schema.json`, so none can be lost.
 - **Names are unique ignoring case**, as macOS folders are. Rename is blocked while a project is generating.
 - **Live test:** vague request led to a question and then data; 16 misspelled or odd column names all kept; v2 dropped only the column asked for.
+
+# Task 3: decision log
+
+- **Sidebar reference is dark, task says light only:** kept its layout and status shapes in light colours. Microphone button left out, as there is no voice input.
+- **`data/conversation.json` is what the user sees; `.state.json` stays the agents' short memory.** Replaces the in-memory run list, so chats and questions survive a refresh or restart.
+- **Follow-ups stay on the chat's project**, otherwise an answer to a question would start a new one. Only a new chat without @ creates a project.
+- **Chat messages are stored with PII redacted**, like the logs. Attached file text is not stored with the chat.
+- **Intake can just reply**, so "hi" or "thanks" does not create a version.
+- **Attachments become short text** to save tokens: 5 sample rows for large data sheets.
+- **Keys are saved per provider in `server/api.config.json`** and checked with a free call first. The browser only sees the last 4 characters.
+- **Gemini default is `gemini-3.5-flash-lite`**; 3.1 is deprecated.
+- **Live test (OpenAI):** pdf + json to 2 tables (6.6k tokens), "thanks", @ tag to v2. Gemini: only a refused key was tested.

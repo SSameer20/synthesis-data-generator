@@ -1,0 +1,165 @@
+"use client";
+
+import Link from "next/link";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { errorMessage, filePage, getConversation, sendMessage, type Activity, type AssistantMessage, type Conversation, type MessageInput, type UserMessage } from "@/lib/api";
+import { formatDuration, formatTime } from "@/lib/format";
+import { useShell } from "./app-shell";
+import { Composer } from "./composer";
+import { Icon, Logo } from "./icons";
+
+const POLL_MS = 1000;
+
+const STEPS = {
+  guardrail: "Checking the request",
+  intake: "Understanding the request",
+  research: "Designing the schema",
+  generate: "Generating data",
+};
+
+export function Chat({ id }: { id: string }) {
+  const { refresh, renames } = useShell();
+  const [conversation, setConversation] = useState<Conversation | null>(null);
+  const [error, setError] = useState("");
+  const end = useRef<HTMLDivElement>(null);
+
+  const load = useCallback(async () => {
+    try {
+      setConversation(await getConversation(id));
+      setError("");
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+  }, [id]);
+
+  useEffect(() => {
+    void load();
+  }, [load, renames]);
+
+  const last = conversation?.messages.at(-1) as AssistantMessage | undefined;
+  const running = last?.status === "running";
+
+  useEffect(() => {
+    if (!running) return;
+    const timer = setInterval(load, POLL_MS);
+    return () => {
+      clearInterval(timer);
+      void refresh(); // new files and status
+    };
+  }, [running, load, refresh]);
+
+  // Follow new messages and results, but not every poll, so reading back is possible.
+  useEffect(() => {
+    end.current?.scrollIntoView({ block: "end" }); // returns a promise in new browsers, so not an arrow expression
+  }, [last?.id, last?.status]);
+
+  async function send(message: MessageInput) {
+    setConversation(await sendMessage(message, id));
+    void refresh();
+  }
+
+  return (
+    <section className="chat">
+      <div className="chat-scroll">
+        <div className="messages">
+          {error && <p className="notice error">{error}</p>}
+          {conversation?.messages.map((m) =>
+            m.role === "user" ? (
+              <UserBubble key={m.id} message={m} />
+            ) : (
+              <Reply key={m.id} message={m} onDecide={m === last ? () => send({ text: "Decide for me and use sensible defaults.", attachments: [] }) : undefined} />
+            ),
+          )}
+          <div ref={end} />
+        </div>
+      </div>
+      {conversation && (
+        <Composer
+          draftKey={id}
+          disabled={running}
+          placeholder={last?.status === "needs_input" ? "Type your answer" : `Ask for a change to ${conversation.project}`}
+          onSend={send}
+        />
+      )}
+    </section>
+  );
+}
+
+function UserBubble({ message }: { message: UserMessage }) {
+  return (
+    <article className="user-message" aria-label="You">
+      <div className="bubble">
+        {(message.project || message.attachments.length > 0) && (
+          <div className="chips">
+            {message.project && <span className="chip project">@{message.project}</span>}
+            {message.attachments.map((a, i) => <span className="chip" key={i}><Icon name="file" />{a.name}</span>)}
+          </div>
+        )}
+        {message.text}
+      </div>
+      <time className="muted" dateTime={message.time}>{formatTime(message.time)}</time>
+    </article>
+  );
+}
+
+function Reply({ message, onDecide }: { message: AssistantMessage; onDecide?: () => Promise<void> }) {
+  const { status, result, project, activity } = message;
+  const [error, setError] = useState("");
+  const tokens = activity.reduce((sum, a) => sum + (a.tokens ?? 0), 0);
+  const failed = status === "failed" || status === "rejected";
+
+  return (
+    <article className="reply" aria-label="Synthesis">
+      <span className="brand-mark"><Logo /></span>
+      <div className="reply-body">
+        <div aria-live="polite">
+          {status === "running" && <p className="working"><span className="spinner" />{STEPS[message.step]}</p>}
+          {message.text && <p className={failed ? "error-text" : ""}>{message.text}</p>}
+          {result && <p>{status === "partial" ? `Some rows could not be generated. ${result.errors[0]}` : `Created ${project} ${result.version}.`}</p>}
+        </div>
+        {result && (
+          <ul className="result">
+            {result.tables.map((t) => (
+              <li key={t.name}>
+                <Link href={filePage(`${project}/${result.version}/${t.name}.csv`)}>
+                  <span>{t.name}</span><span className="muted">{t.writtenRows.toLocaleString("en")} rows</span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        )}
+        {status === "needs_input" && onDecide && (
+          <button className="button" onClick={() => onDecide().catch((e) => setError(errorMessage(e)))}>Decide for me</button>
+        )}
+        {error && <p className="error-text">{error}</p>}
+        {activity.length > 0 && (
+          <details className="activity">
+            <summary>
+              <Icon name="chevron" className="chevron" />
+              {activity.length} steps, {tokens.toLocaleString("en")} tokens
+              {message.finishedAt && `, ${formatDuration(Date.parse(message.finishedAt) - Date.parse(message.time))}`}
+            </summary>
+            <ol>{activity.map((a, i) => <ActivityRow key={i} activity={a} />)}</ol>
+            <Link href={filePage(`${project}/logs.jsonl`)}>Open full log</Link>
+          </details>
+        )}
+        <time className="muted" dateTime={message.time}>{formatTime(message.finishedAt ?? message.time)}</time>
+      </div>
+    </article>
+  );
+}
+
+function ActivityRow({ activity: a }: { activity: Activity }) {
+  return (
+    <li>
+      <span className={`badge ${a.error ? "red" : a.tool ? "green" : "violet"}`}>{a.tool ?? "llm"}</span>
+      <span className="activity-text">
+        {a.event} <span className="muted">by {a.agent}</span>
+        {a.params && <code>{JSON.stringify(a.params)}</code>}
+        {a.error && <span className="error-text">{a.error}</span>}
+      </span>
+      <span className="muted">{a.tokens ? `${a.tokens.toLocaleString("en")} tokens` : ""}</span>
+      <span className="muted">{a.durationMs !== undefined && formatDuration(a.durationMs)}</span>
+    </li>
+  );
+}

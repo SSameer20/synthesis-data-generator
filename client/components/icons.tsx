@@ -1,0 +1,26 @@
+const PATHS = {
+  plus: "M8 3v10M3 8h10",
+  chat: "M2.5 3h11v8H7l-3 2.5V11H2.5z",
+  data: "M2 12.5v-9h4l1.5 2H14v7z",
+  settings: "M2 5h6M12 5h2M2 11h2M8 11h6M10 3v4M6 9v4",
+  panel: "M2 3h12v10H2zM6 3v10",
+  send: "M3 8h10M9 4l4 4-4 4",
+  arrow: "M5 11l6-6M6 5h5v5",
+  close: "M4 4l8 8M12 4l-8 8",
+  file: "M4 2h5l3 3v9H4zM9 2v3h3",
+  chevron: "m6 4 4 4-4 4",
+};
+
+export function Icon({ name, className = "" }: { name: keyof typeof PATHS; className?: string }) {
+  return <svg className={`icon ${className}`} viewBox="0 0 16 16" aria-hidden="true"><path d={PATHS[name]} /></svg>;
+}
+
+/** Three linked table rows. */
+export function Logo() {
+  return (
+    <svg className="logo" viewBox="0 0 32 32" aria-hidden="true">
+      <path d="M10 8h12M22 8 10 16M10 16h12M22 16l-12 8M10 24h12" />
+      {[8, 16, 24].flatMap((y) => [10, 22].map((x) => <circle key={`${x}-${y}`} cx={x} cy={y} r="3" />))}
+    </svg>
+  );
+}

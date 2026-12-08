@@ -1,45 +1,116 @@
 import { existsSync } from "node:fs";
-import express from "express";
-import { Agent } from "./agent/agent.js";
-import { openai_agent } from "./agent/openai.js";
+import express, { type NextFunction, type Request, type Response } from "express";
+import * as z from "zod";
+import { askAssistant } from "./agent/agent.js";
+import { AttachmentError, extractFile, MAX_FILE_TEXT } from "./attachments.js";
+import { BusyError, getConversation, isBusy, listConversations, renameInConversations, sendMessage, type Conversation } from "./conversations.js";
 import { listFiles, readCsvPage, resolveDataFile } from "./pipeline/files.js";
-import { getRun, isBusy, startRun } from "./pipeline/runs.js";
-import { createProject, isProjectName, projectExists, renameProject } from "./pipeline/storage.js";
+import { isProjectName, projectExists, renameProject } from "./pipeline/storage.js";
+import { getPublicSettings, isKeyRefused, saveSettings, settingsInput } from "./settings.js";
 
 const app = express();
-const agent = new Agent(openai_agent);
 const port = Number(process.env.PORT ?? 4000);
 
-app.use(express.json());
+app.use(express.json({ limit: "1mb" }));
 
 app.get("/api/health", (_req, res) => {
   res.json({ status: "ok" });
 });
 app.get("/api/model", async (_req, res) => {
-  const result = await agent.invoke(
+  const result = await askAssistant(
     "What would be a good company name for a company that makes colorful socks?",
   );
   res.json({ status: "ok", result });
 });
 
-// Handle one user message. Without `project` a new one is created; with it, the message
-// answers the pending question or asks for the next version.
-app.post("/api/runs", async (req, res) => {
-  const { prompt, project } = req.body ?? {};
-  if (typeof prompt !== "string" || !prompt.trim() || prompt.length > 10_000) {
-    res.status(400).json({ error: "prompt must be a string of 1 to 10000 characters" });
+const MAX_FILES = 5;
+
+const messageSchema = z
+  .object({
+    text: z.string().trim().max(10_000),
+    project: z.string().optional(),
+    attachments: z
+      .array(z.object({ name: z.string().min(1).max(255), size: z.number(), text: z.string().max(MAX_FILE_TEXT) }))
+      .max(MAX_FILES)
+      .default([]),
+  })
+  .refine((m) => m.text || m.attachments.length > 0);
+
+app.get("/api/conversations", (_req, res) => {
+  res.json(listConversations());
+});
+
+app.get("/api/conversations/:id", (req, res) => {
+  const conversation = getConversation(req.params.id);
+  if (!conversation) {
+    res.status(404).json({ error: "This chat does not exist." });
     return;
   }
-  if (project !== undefined && !(await projectExists(project))) {
-    res.status(404).json({ error: "project not found" });
+  res.json(conversation);
+});
+
+// The reply is written in the background: poll the conversation until its last message is not "running".
+async function handleMessage(req: Request, res: Response, existing?: Conversation) {
+  const input = messageSchema.safeParse(req.body);
+  if (!input.success) {
+    res.status(400).json({ error: `Write a message of up to 10,000 characters, with at most ${MAX_FILES} files.` });
     return;
   }
-  if (project !== undefined && isBusy(project)) {
-    res.status(409).json({ error: "This project is already generating data. Wait for it to finish." });
+  if (input.data.project !== undefined && !(await projectExists(input.data.project))) {
+    res.status(404).json({ error: "The tagged project does not exist." });
     return;
   }
-  const target = project ?? (await createProject());
-  res.status(202).json({ runId: startRun(target, prompt), project: target });
+  try {
+    res.status(202).json(await sendMessage(input.data, existing));
+  } catch (error) {
+    if (!(error instanceof BusyError)) throw error;
+    res.status(409).json({ error: error.message });
+  }
+}
+
+app.post("/api/conversations", (req, res) => handleMessage(req, res));
+
+app.post("/api/conversations/:id/messages", async (req, res) => {
+  const conversation = getConversation(req.params.id);
+  if (!conversation) {
+    res.status(404).json({ error: "This chat does not exist." });
+    return;
+  }
+  await handleMessage(req, res, conversation);
+});
+
+// Body: the file itself. Returns its text, which the client sends along with the message.
+app.post("/api/attachments", express.raw({ type: () => true, limit: "5mb" }), async (req, res) => {
+  const name = typeof req.query.name === "string" ? req.query.name : "";
+  if (!Buffer.isBuffer(req.body)) {
+    res.status(400).json({ error: "The file is empty." });
+    return;
+  }
+  try {
+    res.json({ name, size: req.body.length, ...(await extractFile(name, req.body)) });
+  } catch (error) {
+    if (!(error instanceof AttachmentError)) throw error;
+    res.status(400).json({ error: error.message });
+  }
+});
+
+app.get("/api/settings", (_req, res) => {
+  res.json(getPublicSettings());
+});
+
+app.put("/api/settings", async (req, res) => {
+  const input = settingsInput.safeParse(req.body);
+  if (!input.success) {
+    res.status(400).json({ error: "This does not look like an API key." });
+    return;
+  }
+  const { provider, apiKey } = input.data;
+  if (apiKey && (await isKeyRefused(provider, apiKey))) {
+    res.status(400).json({ error: `${provider === "openai" ? "OpenAI" : "Gemini"} refused this key.` });
+    return;
+  }
+  saveSettings(input.data);
+  res.json(getPublicSettings());
 });
 
 app.patch("/api/projects/:name", async (req, res) => {
@@ -61,16 +132,8 @@ app.patch("/api/projects/:name", async (req, res) => {
     res.status(409).json({ error: "A project with this name already exists." });
     return;
   }
+  renameInConversations(from, to);
   res.json({ name: to });
-});
-
-app.get("/api/runs/:id", (req, res) => {
-  const run = getRun(req.params.id);
-  if (!run) {
-    res.status(404).json({ error: "run not found" });
-    return;
-  }
-  res.json(run);
 });
 
 const PAGE_SIZE = 50;
@@ -99,6 +162,14 @@ app.get("/api/files/raw", (req, res) => {
     return;
   }
   res.sendFile(file, { dotfiles: "allow" });
+});
+
+// Express shows errors as HTML by default; the dashboard needs JSON.
+app.use((error: any, _req: Request, res: Response, next: NextFunction) => {
+  if (res.headersSent) return next(error);
+  const status = error.status ?? 500;
+  if (status >= 500) console.error(error);
+  res.status(status).json({ error: status === 413 ? "The file is too large. The limit is 5 MB." : status < 500 ? "Invalid request." : "Something went wrong on the server." });
 });
 
 app.listen(port, (error) => {

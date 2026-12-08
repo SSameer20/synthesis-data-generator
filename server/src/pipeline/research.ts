@@ -36,9 +36,15 @@ export async function research(ask: AskLlm, log: Log, intake: Intake, userWords:
   for (let attempt = 1; attempt <= ATTEMPTS; attempt++) {
     try {
       const dataset = normalizeDataset(await ask(datasetSchema, SYSTEM, base + feedback));
+      const started = Date.now();
       const problems = [...applyRequiredColumns(dataset, intake, current), ...findSchemaProblems(dataset)];
+      log("research", problems.length ? "Schema sent back for fixes" : "Schema valid", {
+        tool: "check_schema",
+        params: { attempt, tables: dataset.tables.map((t) => t.name) },
+        durationMs: Date.now() - started,
+        problems,
+      });
       if (problems.length === 0) return dataset;
-      log("research", "Schema sent back for fixes", { attempt, problems });
       feedback = `\n\nYour previous schema:\n${JSON.stringify(dataset)}\n\nFix these problems:\n${problems.join("\n")}`;
     } catch (error) {
       feedback = `\n\nYour previous reply was invalid: ${String(error).slice(0, 1000)}`;

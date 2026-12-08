@@ -1,10 +1,10 @@
 import { Annotation, END, Send, START, StateGraph } from "@langchain/langgraph";
 import { compact, readConversation, saveConversation, type Conversation } from "./conversation.js";
 import { generateBatch, type Batch, type RunCache } from "./generator.js";
-import { guardrail, RejectedError } from "./guardrail.js";
+import { guardrail, redactPii, RejectedError } from "./guardrail.js";
 import { intake, type Intake } from "./intake.js";
-import { askOpenAi, type AskLlm } from "./llm.js";
-import { createLog, withLog, type Log } from "./log.js";
+import { askModel, type AskLlm } from "./llm.js";
+import { createLog, withLog, type Log, type LogEntry } from "./log.js";
 import { research } from "./research.js";
 import type { Dataset } from "./schema.js";
 import { createVersion, readLatestSchema } from "./storage.js";
@@ -12,6 +12,8 @@ import { createVersion, readLatestSchema } from "./storage.js";
 const BATCH_ROWS = 1000;
 const MAX_TOTAL_ROWS = 100_000;
 const PARALLEL_GENERATORS = 5;
+/** Characters kept of a finished request. Attached files are long, and their columns are in schema.json by then. */
+const MAX_REMEMBERED = 3000;
 
 export type Step = "guardrail" | "intake" | "research" | "generate";
 
@@ -23,8 +25,16 @@ export interface BatchResult {
 
 export interface RunInput {
   project: string;
+  /** The user's message, followed by the text of any attached files. */
   prompt: string;
+  /** Attached files, for the log. */
+  files?: { name: string; size: number }[];
   runId?: string;
+}
+
+interface RunEvents {
+  onStep?: (step: Step) => void;
+  onLog?: (entry: LogEntry) => void;
 }
 
 const State = Annotation.Root({
@@ -70,14 +80,22 @@ function buildGraph({ project, ask, log, conversation, current, onStep, onAccept
     .addNode("guardrail", async (state) => {
       onStep("guardrail");
       const lastReply = conversation.openRequests.at(-1) ?? conversation.messages.at(-1)?.text;
-      const prompt = await guardrail(withLog(ask, log, "guardrail"), state.prompt, lastReply);
+      const started = Date.now();
+      const safe = redactPii(state.prompt);
+      log("guardrail", "Personal data redacted", {
+        tool: "redact_pii",
+        params: { characters: state.prompt.length },
+        durationMs: Date.now() - started,
+        redacted: (safe.match(/\[REDACTED_/g) ?? []).length,
+      });
+      const prompt = await guardrail(withLog(ask, log, "guardrail"), safe, lastReply);
       onAccepted(prompt);
       return { prompt };
     })
     .addNode("understand", async ({ prompt }) => {
       onStep("intake");
       const result = await intake(withLog(ask, log, "intake"), conversation, [...conversation.openRequests, prompt], current);
-      log("intake", result.question ? "Clarification needed" : "Request rewritten", { ...result });
+      log("intake", result.reply ? "No data requested" : result.question ? "Clarification needed" : "Request rewritten", { ...result });
       return { intake: result };
     })
     .addNode("research", async ({ prompt, intake }) => {
@@ -90,33 +108,41 @@ function buildGraph({ project, ask, log, conversation, current, onStep, onAccept
     })
     .addNode("plan", async ({ dataset }) => {
       onStep("generate");
+      const started = Date.now();
       const version = await createVersion(dataset, project);
       const batches = planBatches(dataset, project, version);
       log("planner", "Version created", {
+        tool: "create_version",
+        params: { project, rows: Object.fromEntries(dataset.tables.map((t) => [t.name, t.rows])) },
+        durationMs: Date.now() - started,
         version,
         batches: batches.length,
-        rows: Object.fromEntries(dataset.tables.map((t) => [t.name, t.rows])),
       });
       return { version, batches };
     })
     .addNode("generator", async (input) => {
       const batch = input as unknown as Batch; // Send passes a Batch instead of the graph state
       const result: BatchResult = { table: batch.table, written: 0 };
-      const details = { file: `${batch.version}/${batch.table}.csv`, firstRow: batch.start + 1, rows: batch.count };
+      const started = Date.now();
+      const details = () => ({
+        tool: "write_rows",
+        params: { file: `${batch.version}/${batch.table}.csv`, firstRow: batch.start + 1, rows: batch.count },
+        durationMs: Date.now() - started,
+      });
       try {
         await generateBatch(withLog(ask, log, "generator"), batch, cache);
         result.written = batch.count;
-        log("generator", "Rows written", details);
+        log("generator", "Rows written", details());
       } catch (error) {
         // Record the failure so the other batches can still finish.
         result.error = errorText(error);
-        log("generator", "Batch failed", { ...details, error: result.error });
+        log("generator", "Batch failed", { ...details(), error: result.error });
       }
       return { results: [result] };
     })
     .addEdge(START, "guardrail")
     .addEdge("guardrail", "understand")
-    .addConditionalEdges("understand", ({ intake }) => (intake.question ? END : "research"), ["research", END])
+    .addConditionalEdges("understand", ({ intake }) => (intake.reply || intake.question ? END : "research"), ["research", END])
     .addEdge("research", "plan")
     .addConditionalEdges("plan", ({ batches }) => batches.map((b) => new Send("generator", b)), ["generator"])
     .addEdge("generator", END)
@@ -133,14 +159,16 @@ export interface RunResult {
 /**
  * Handles one user message. Returns a question when more input is needed; the user's
  * answer is then simply the next message, because the conversation is stored on disk.
+ * Returns a reply when the message asks for no data, such as "thanks".
  */
 export async function runPipeline(
-  { project, prompt, runId = "" }: RunInput,
-  ask: AskLlm = askOpenAi,
-  onStep: (step: Step) => void = () => {},
-): Promise<{ question: string } | { result: RunResult }> {
-  const log = createLog(project, runId);
-  log("orchestrator", "Run started");
+  { project, prompt, files = [], runId = "" }: RunInput,
+  ask: AskLlm = askModel,
+  { onStep = () => {}, onLog }: RunEvents = {},
+): Promise<{ question: string } | { reply: string } | { result: RunResult }> {
+  const log = createLog(project, runId, onLog);
+  log("orchestrator", "Run started", { project });
+  for (const file of files) log("orchestrator", "Attachment read", { tool: "extract_file", params: file });
   let conversation: Conversation | undefined;
   let accepted: string | undefined;
 
@@ -153,7 +181,11 @@ export async function runPipeline(
     });
     const state = await graph.invoke({ prompt }, { maxConcurrency: PARALLEL_GENERATORS });
 
-    const { question } = state.intake;
+    const { question, reply } = state.intake;
+    if (reply) {
+      log("orchestrator", "Run finished", { reply });
+      return { reply }; // nothing to remember; an open request stays open
+    }
     if (question) {
       await saveConversation(project, {
         ...conversation,
@@ -179,7 +211,7 @@ export async function runPipeline(
       ...conversation,
       messages: [
         ...conversation.messages,
-        { role: "user", text: [...conversation.openRequests, state.prompt].join("\n") },
+        { role: "user", text: [...conversation.openRequests, state.prompt].join("\n").slice(0, MAX_REMEMBERED) },
         { role: "assistant", text: summary },
       ],
       openRequests: [],
