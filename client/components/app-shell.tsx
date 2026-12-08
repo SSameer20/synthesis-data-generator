@@ -6,6 +6,7 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, ty
 import { errorMessage, filePage, getConversations, getFiles, renameConversation, renameProject, type Attachment, type ConversationSummary, type FileNode, type Status } from "@/lib/api";
 import { FileTree } from "./file-tree";
 import { Icon, Logo } from "./icons";
+import { InlineCode } from "./inline-code";
 import { RenameDialog } from "./rename-dialog";
 
 const REFRESH_MS = 2000;
@@ -132,7 +133,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                   <li key={c.id} className="tree-row">
                     <Link href={`/${c.id}`} className={pathname === `/${c.id}` ? "active" : ""} aria-current={pathname === `/${c.id}` ? "page" : undefined} title={c.title}>
                       <span className={`shape ${STATUS[c.status].shape}`} role="img" aria-label={STATUS[c.status].label} title={STATUS[c.status].label} />
-                      <span className="ellipsis">{c.title}</span>
+                      <span className="ellipsis"><InlineCode text={c.title} /></span>
                     </Link>
                     <button className="rename" title="Rename" aria-label={`Rename ${c.title}`} onClick={() => setRenamingChat(c)}><Icon name="pen" /></button>
                   </li>

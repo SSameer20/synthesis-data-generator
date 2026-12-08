@@ -8,6 +8,7 @@ import { useShell } from "./app-shell";
 import { Composer } from "./composer";
 import { Diagram } from "./diagram";
 import { Icon, Logo } from "./icons";
+import { InlineCode } from "./inline-code";
 
 const POLL_MS = 1000;
 
@@ -96,7 +97,7 @@ function UserBubble({ message }: { message: UserMessage }) {
             {message.attachments.map((a, i) => <span className="chip" key={i}><Icon name="file" />{a.name}</span>)}
           </div>
         )}
-        {message.text}
+        <InlineCode text={message.text} />
       </div>
       <time className="muted" dateTime={message.time}>{formatTime(message.time)}</time>
     </article>
@@ -115,8 +116,8 @@ function Reply({ message, onDecide }: { message: AssistantMessage; onDecide?: ()
       <div className="reply-body">
         <div aria-live="polite">
           {status === "running" && <p className="working"><span className="spinner" />{STEPS[message.step]}</p>}
-          {message.text && <p className={failed ? "error-text" : ""}>{message.text}</p>}
-          {result && <p>{status === "partial" ? `Some rows could not be generated. ${result.errors[0]}` : `Created ${project} ${result.version}.`}</p>}
+          {message.text && <p className={failed ? "error-text" : ""}><InlineCode text={message.text} /></p>}
+          {result && <p><InlineCode text={status === "partial" ? `Some rows could not be generated. ${result.errors[0]}` : `Created ${project} ${result.version}.`} /></p>}
         </div>
         {result && (
           <ul className="result">
