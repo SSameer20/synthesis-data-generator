@@ -1,0 +1,46 @@
+"use client";
+
+import { useEffect, useId, useState, type CSSProperties } from "react";
+
+/** Renders Mermaid code. Falls back to showing the code when it is not valid. */
+export function Diagram({ code }: { code: string }) {
+  const id = `diagram-${useId().replace(/\W/g, "")}`;
+  const [svg, setSvg] = useState("");
+  const [failed, setFailed] = useState(false);
+  const [fullSize, setFullSize] = useState(false);
+
+  useEffect(() => {
+    let current = true;
+    (async () => {
+      try {
+        // Loaded on first use, as the package is large.
+        const { default: mermaid } = await import("mermaid");
+        // "strict" removes HTML and scripts: the code may come from an LLM.
+        mermaid.initialize({ startOnLoad: false, securityLevel: "strict", suppressErrorRendering: true, theme: "neutral", fontFamily: "Inter, system-ui, sans-serif" });
+        const result = await mermaid.render(id, code);
+        if (current) setSvg(result.svg);
+      } catch {
+        if (current) setFailed(true);
+      }
+    })();
+    return () => {
+      current = false;
+    };
+  }, [id, code]);
+
+  const naturalWidth = /viewBox="\S+ \S+ ([\d.]+)/.exec(svg)?.[1];
+
+  return (
+    <figure className="diagram">
+      {failed && <p className="muted">This diagram could not be drawn.</p>}
+      {svg && <div className={`diagram-view ${fullSize ? "full" : ""}`} style={{ "--natural-width": `${naturalWidth}px` } as CSSProperties} role="img" aria-label="Diagram" tabIndex={0} dangerouslySetInnerHTML={{ __html: svg }} />}
+      <figcaption>
+        {svg && <button className="text-button" onClick={() => setFullSize(!fullSize)}>{fullSize ? "Fit to width" : "Full size"}</button>}
+        <details open={failed || undefined}>
+          <summary>Mermaid code</summary>
+          <pre tabIndex={0}>{code}</pre>
+        </details>
+      </figcaption>
+    </figure>
+  );
+}

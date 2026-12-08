@@ -226,3 +226,12 @@ dialog p { min-height: 21px; margin-top: 6px; font-size: 13px; }
   .activity li { grid-template-columns: minmax(0, 1fr) auto; }
   .activity-text { grid-row: 2; grid-column: 1 / -1; }
 }
+
+.diagram { width: 100%; margin: 0; padding: 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); font-size: 13px; }
+.diagram-view { max-height: 560px; overflow: auto; text-align: center; overflow-wrap: normal; }
+.diagram-view svg { max-height: 540px; }
+.diagram-view.full svg { width: var(--natural-width); max-width: none !important; max-height: none; }
+.diagram figcaption { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 4px 16px; margin-top: 10px; }
+.diagram summary { color: var(--muted); cursor: pointer; }
+.diagram details[open] { flex-basis: 100%; min-width: 0; }
+.diagram pre { max-height: 280px; margin: 8px 0 0; padding: 12px; overflow: auto; border-radius: 8px; background: var(--side); font-size: 12px; }

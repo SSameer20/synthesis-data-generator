@@ -72,3 +72,8 @@
 - **Keys are saved per provider in `server/api.config.json`** and checked with a free call first. The browser only sees the last 4 characters.
 - **Gemini default is `gemini-3.5-flash-lite`**; 3.1 is deprecated.
 - **Live test (OpenAI):** pdf + json to 2 tables (6.6k tokens), "thanks", @ tag to v2. Gemini: only a refused key was tested.
+
+## Diagrams in chat
+- **Code draws existing schemas, the LLM only proposals and architecture.** In the first live run the LLM got types and links wrong.
+- **Intake returns `wantsData`.** Without it, "show the architecture" created a new version.
+- **Replies are remembered**, so "create it" works after a proposed design.

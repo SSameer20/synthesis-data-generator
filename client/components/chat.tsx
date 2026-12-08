@@ -6,6 +6,7 @@ import { errorMessage, filePage, getConversation, sendMessage, type Activity, ty
 import { formatDuration, formatTime } from "@/lib/format";
 import { useShell } from "./app-shell";
 import { Composer } from "./composer";
+import { Diagram } from "./diagram";
 import { Icon, Logo } from "./icons";
 
 const POLL_MS = 1000;
@@ -128,6 +129,7 @@ function Reply({ message, onDecide }: { message: AssistantMessage; onDecide?: ()
             ))}
           </ul>
         )}
+        {message.diagram && <Diagram code={message.diagram} />}
         {status === "needs_input" && onDecide && (
           <button className="button" onClick={() => onDecide().catch((e) => setError(errorMessage(e)))}>Decide for me</button>
         )}

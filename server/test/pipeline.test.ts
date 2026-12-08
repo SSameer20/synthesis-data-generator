@@ -69,7 +69,7 @@ const dataset: Dataset = {
   ],
 };
 
-const plainIntake: Intake = { request: "rewritten", question: null, reply: null, tables: [], removed: [] };
+const plainIntake: Intake = { wantsData: true, request: "rewritten", question: null, reply: null, diagram: null, tables: [], removed: [] };
 
 function fakeLlm(overrides: { allowed?: boolean; failText?: boolean; intake?: Partial<Intake>; datasets?: Dataset[] } = {}) {
   let calls = 0;
@@ -249,7 +249,7 @@ test("conversations: saved with activity, follow-ups keep the project, @ switche
   const writes = first.reply.activity.filter((a: any) => a.tool === "write_rows");
   assert.deepEqual(writes.map((a: any) => a.params.rows).sort(), [10_000, 10_000, 2500]);
 
-  const thanks = await chat("thanks", fakeLlm({ intake: { reply: "You're welcome." } }).ask, conversation);
+  const thanks = await chat("thanks", fakeLlm({ intake: { wantsData: false, reply: "You're welcome." } }).ask, conversation);
   assert.deepEqual([thanks.reply.status, thanks.reply.text, thanks.reply.project], ["replied", "You're welcome.", first.reply.project]);
 
   const other = await createProject();
@@ -287,4 +287,17 @@ test("settings: keys are kept per provider and never sent back", () => {
   assert.equal(settings.getLlmConfig().apiKey, undefined);
   settings.saveSettings({ provider: "openai" });
   assert.equal(settings.getLlmConfig().apiKey, "openai-key-1111");
+});
+
+test("diagrams: drawn from the real schema, or kept as proposed and remembered", async () => {
+  const proposal = fakeLlm({ intake: { wantsData: false, diagram: { type: "proposal", code: "```mermaid\nerDiagram\n  A\n```" } } });
+  const project = await createProject();
+  assert.deepEqual(await pipeline.runPipeline({ project, prompt: "design a shop" }, proposal.ask), { reply: "Here is the diagram.", diagram: "erDiagram\n  A" });
+  assert.match((await readState(project)).messages[1].text, /erDiagram/);
+
+  const created = await pipeline.runPipeline({ project, prompt: "create it and show it" }, fakeLlm({ intake: { diagram: { type: "schema", code: "" } } }).ask);
+  assert.ok("diagram" in created && created.diagram);
+  for (const line of ['"user" ||--o{ "subscription" : "user_id"', '"user" |o--o{ "user" : "manager_id"', '"user" ||--o| "review" : "user_id"', "uuid user_id FK, UK"]) {
+    assert.ok(created.diagram.includes(line), line);
+  }
 });

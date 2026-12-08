@@ -83,6 +83,8 @@ export interface AssistantMessage {
   step: "guardrail" | "intake" | "research" | "generate";
   text: string;
   result?: RunResult;
+  /** Mermaid code. */
+  diagram?: string;
   activity: Activity[];
 }
 

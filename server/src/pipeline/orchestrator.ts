@@ -1,5 +1,6 @@
 import { Annotation, END, Send, START, StateGraph } from "@langchain/langgraph";
 import { compact, readConversation, saveConversation, type Conversation } from "./conversation.js";
+import { schemaDiagram } from "./diagram.js";
 import { generateBatch, type Batch, type RunCache } from "./generator.js";
 import { guardrail, redactPii, RejectedError } from "./guardrail.js";
 import { intake, type Intake } from "./intake.js";
@@ -149,6 +150,14 @@ function buildGraph({ project, ask, log, conversation, current, onStep, onAccept
     .compile();
 }
 
+/** Existing tables are drawn by code, so they are exact. Proposals and architecture come from the LLM. */
+function drawDiagram(log: Log, wanted: Intake["diagram"], dataset?: Dataset): string | undefined {
+  const diagram = wanted?.type === "schema" && dataset ? schemaDiagram(dataset) : wanted?.code;
+  if (!diagram) return undefined;
+  log("orchestrator", "Diagram drawn", { tool: "draw_diagram", params: { type: wanted!.type }, diagram });
+  return diagram;
+}
+
 export interface RunResult {
   project: string;
   version: string;
@@ -165,7 +174,7 @@ export async function runPipeline(
   { project, prompt, files = [], runId = "" }: RunInput,
   ask: AskLlm = askModel,
   { onStep = () => {}, onLog }: RunEvents = {},
-): Promise<{ question: string } | { reply: string } | { result: RunResult }> {
+): Promise<{ question: string } | { reply: string; diagram?: string } | { result: RunResult; diagram?: string }> {
   const log = createLog(project, runId, onLog);
   log("orchestrator", "Run started", { project });
   for (const file of files) log("orchestrator", "Attachment read", { tool: "extract_file", params: file });
@@ -174,17 +183,28 @@ export async function runPipeline(
 
   try {
     conversation = await readConversation(project);
+    const current = await readLatestSchema(project);
     const graph = buildGraph({
       project, ask, log, conversation, onStep,
-      current: await readLatestSchema(project),
+      current,
       onAccepted: (safePrompt) => (accepted = safePrompt),
     });
     const state = await graph.invoke({ prompt }, { maxConcurrency: PARALLEL_GENERATORS });
 
     const { question, reply } = state.intake;
     if (reply) {
+      const diagram = drawDiagram(log, state.intake.diagram, current);
+      // Remembered, so "create it" works after a proposed design. An open request stays open.
+      await saveConversation(project, {
+        ...conversation,
+        messages: [
+          ...conversation.messages,
+          { role: "user", text: state.prompt.slice(0, MAX_REMEMBERED) },
+          { role: "assistant", text: diagram && state.intake.diagram?.type === "proposal" ? `${reply}\n${diagram}` : reply },
+        ],
+      });
       log("orchestrator", "Run finished", { reply });
-      return { reply }; // nothing to remember; an open request stays open
+      return { reply, diagram };
     }
     if (question) {
       await saveConversation(project, {
@@ -227,8 +247,11 @@ export async function runPipeline(
     } catch (error) {
       log("memory", "Compaction failed", { error: errorText(error) }); // the data is fine; try again next run
     }
+    // A proposal that was just created is now real.
+    const wanted = state.intake.diagram;
+    const diagram = drawDiagram(log, wanted?.type === "proposal" ? { type: "schema", code: "" } : wanted, state.dataset);
     log("orchestrator", "Run finished", { ...result });
-    return { result };
+    return { result, diagram };
   } catch (error) {
     log("orchestrator", error instanceof RejectedError ? "Run rejected" : "Run failed", { error: errorText(error) });
     // Keep an accepted request open, so the user can follow up with "use fewer rows".

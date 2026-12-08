@@ -20,6 +20,7 @@ message -> guardrail -> intake -> (question or reply to user) or research -> pla
 - Limit: 100,000 rows per run.
 - `required.ts`: a schema that drops a user's column, or an existing column not asked to be removed, is sent back. Only optional columns (and foreign keys) may be empty.
 - `conversation.ts`: agent memory per project. The answer to a question is the next message, so it survives restarts. At most 2 questions in a row. Finished conversations over 6000 characters are summarized.
+- `diagram.ts`: draws a project's tables as Mermaid code from its schema. Proposed schemas and architecture diagrams are Mermaid code from intake. The chat renders them with `mermaid`.
 - `log.ts`: every LLM call (model, tokens, instructions, input, output) and tool call (`data.tool`, `data.params`). Redacted text only.
 
 Outside the pipeline:

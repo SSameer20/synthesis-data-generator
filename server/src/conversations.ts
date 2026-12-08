@@ -44,6 +44,8 @@ export interface AssistantMessage {
   /** A question, an answer or an error. */
   text: string;
   result?: RunResult;
+  /** Mermaid code. */
+  diagram?: string;
   activity: Activity[];
 }
 
@@ -156,8 +158,8 @@ async function run(conversation: Conversation, reply: AssistantMessage, prompt: 
       },
     });
     if ("question" in result) outcome = { status: "needs_input", text: result.question };
-    else if ("reply" in result) outcome = { status: "replied", text: result.reply };
-    else outcome = { status: result.result.errors.length ? "partial" : "done", result: result.result };
+    else if ("reply" in result) outcome = { status: "replied", text: result.reply, diagram: result.diagram };
+    else outcome = { status: result.result.errors.length ? "partial" : "done", result: result.result, diagram: result.diagram };
   } catch (error) {
     if (!(error instanceof RejectedError)) console.error(`Run ${reply.id} failed`, error);
     outcome = { status: error instanceof RejectedError ? "rejected" : "failed", text: error instanceof Error ? error.message : String(error) };
