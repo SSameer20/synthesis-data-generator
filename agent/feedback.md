@@ -1,0 +1,30 @@
+# Task 1: decision log
+
+## Design
+- **Code owns keys, LLM owns content.** Code assigns PK/FK/uuid/unique-integer cells, so relations hold and all tables can run in parallel.
+- **Plan is code, not LLM.** Splitting rows into batches is arithmetic.
+- **Batch = 1000 rows (one generator), chunk = 100 rows (one LLM call).** 1000 rows in one reply risks truncation.
+- **PII is redacted before any LLM call**, then an LLM checks for injection. Guardrail error = request stops.
+- **Root `schema.json` = latest; `vN/schema.json` = snapshot.** Generators read the snapshot, so a later version cannot change a running one.
+- **Runs are background jobs.** Large runs outlive HTTP timeouts; client polls.
+- **Existing `search_web` not used.** It is a stub that returns fake results.
+
+## Changed after live Gemini runs
+- **Constraints are required-but-nullable.** When optional, the model skipped them (plan names like "Jumbo Tier").
+- **Every column carries an `example` checked against its rules.** Catches double-escaped regexes that no value can match.
+- **Rows are named objects, not arrays.** Arrays came back with missing cells.
+- **5% spare rows per call.** Replaces invalid rows without another request.
+- **Shared request pacing, and 429s wait.** Free tier is 15 requests/min; retries were burning out in a second.
+- **Each chunk is saved when done.** A late failure keeps earlier rows.
+
+## Results
+- Fake LLM, 22.5k rows: exact counts, unique keys, no orphan FKs, v2 leaves v1 intact.
+- Real Gemini, 120 users + 120 subscriptions + 500 payments: 3 min, exact counts, no orphan FKs. v2 and injection block also worked.
+- Not run: 10k rows on real Gemini (100+ calls per table).
+
+## Known limits
+- Values are not coordinated across tables (a payment can predate its subscription).
+- Row rules (end after start) are only prompted, not checked by code.
+- Junction tables can repeat a pair; composite keys are not supported.
+- PII redaction misses names and street addresses.
+- Run status is in memory; failed batches cannot be resumed.

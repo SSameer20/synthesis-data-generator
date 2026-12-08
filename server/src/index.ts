@@ -1,6 +1,8 @@
 import express from "express";
 import { Agent } from "./agent/agent.js";
 import { google_agent } from "./agent/gemini.js";
+import { getRun, startRun } from "./pipeline/runs.js";
+import { projectExists } from "./pipeline/storage.js";
 
 const app = express();
 const agent = new Agent(google_agent);
@@ -16,6 +18,29 @@ app.get("/api/model", async (_req, res) => {
     "What would be a good company name for a company that makes colorful socks?",
   );
   res.json({ status: "ok", result });
+});
+
+// Start a dataset run. Pass `project` to create the next version of an existing one.
+app.post("/api/runs", async (req, res) => {
+  const { prompt, project } = req.body ?? {};
+  if (typeof prompt !== "string" || !prompt.trim() || prompt.length > 10_000) {
+    res.status(400).json({ error: "prompt must be a string of 1 to 10000 characters" });
+    return;
+  }
+  if (project !== undefined && (typeof project !== "string" || !(await projectExists(project)))) {
+    res.status(404).json({ error: "project not found" });
+    return;
+  }
+  res.status(202).json({ runId: startRun({ prompt, project }) });
+});
+
+app.get("/api/runs/:id", (req, res) => {
+  const run = getRun(req.params.id);
+  if (!run) {
+    res.status(404).json({ error: "run not found" });
+    return;
+  }
+  res.json(run);
 });
 
 app.listen(port, (error) => {

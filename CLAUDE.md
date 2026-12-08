@@ -2,11 +2,11 @@
 
 Two independent npm packages (no root package/workspace). Goals: `ARCHITECTURE.md`.
 
-- `server/`: Node + TypeScript (ESM), Express 5. Entry `src/index.ts`, port 4000 (`PORT`). Route: `GET /api/health`.
+- `server/`: Node + TypeScript (ESM), Express 5. Entry `src/index.ts`, port 4000 (`PORT`). Routes: `GET /api/health`, `POST /api/runs`, `GET /api/runs/:id`. Dataset pipeline in `src/pipeline/` (see `ARCHITECTURE.md`).
 - `client/`: Next.js App Router + TypeScript, port 3000. `app/page.tsx` fetches server health server-side (`API_URL`, default `http://localhost:4000`), so no CORS setup; browser-side calls would need it or a rewrite.
 
 Run inside each package: `npm install`, `npm run dev`, `npm run build`, `npm start`.
 
 Server scripts load `server/.env` via Node `--env-file-if-exists` (no dotenv); needs `GOOGLE_API_KEY` for `src/agent/gemini.ts`. Restart after editing `.env`.
 
-Server relative imports need `.js` extension (NodeNext). No tests or lint yet.
+Server relative imports need `.js` extension (NodeNext). Server tests: `npm test` (fake LLM, no API key). No lint yet.
