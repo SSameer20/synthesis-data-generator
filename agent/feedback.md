@@ -77,3 +77,4 @@
 - **Code draws existing schemas, the LLM only proposals and architecture.** In the first live run the LLM got types and links wrong.
 - **Intake returns `wantsData`.** Without it, "show the architecture" created a new version.
 - **Replies are remembered**, so "create it" works after a proposed design.
+- **Intake picks one intent** (`create`, `show_schema`, `propose`, `architecture`, `chat`) and code routes on it; replaces `wantsData` and the separate diagram choice. Before, "what is schema design, I just want to understand tables" got text but no diagram.

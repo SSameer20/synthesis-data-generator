@@ -96,7 +96,7 @@ function buildGraph({ project, ask, log, conversation, current, onStep, onAccept
     .addNode("understand", async ({ prompt }) => {
       onStep("intake");
       const result = await intake(withLog(ask, log, "intake"), conversation, [...conversation.openRequests, prompt], current);
-      log("intake", result.reply ? "No data requested" : result.question ? "Clarification needed" : "Request rewritten", { ...result });
+      log("intake", result.reply ? "Answered without data" : result.question ? "Clarification needed" : "Request rewritten", { ...result });
       return { intake: result };
     })
     .addNode("research", async ({ prompt, intake }) => {
@@ -151,10 +151,12 @@ function buildGraph({ project, ask, log, conversation, current, onStep, onAccept
 }
 
 /** Existing tables are drawn by code, so they are exact. Proposals and architecture come from the LLM. */
-function drawDiagram(log: Log, wanted: Intake["diagram"], dataset?: Dataset): string | undefined {
-  const diagram = wanted?.type === "schema" && dataset ? schemaDiagram(dataset) : wanted?.code;
+function drawDiagram(log: Log, { intent, showDiagram, mermaid }: Intake, dataset?: Dataset): string | undefined {
+  const drawTables = intent === "show_schema" || (intent === "create" && showDiagram);
+  const useMermaid = intent === "propose" || intent === "architecture";
+  const diagram = drawTables ? dataset && schemaDiagram(dataset) : useMermaid ? mermaid : null;
   if (!diagram) return undefined;
-  log("orchestrator", "Diagram drawn", { tool: "draw_diagram", params: { type: wanted!.type }, diagram });
+  log("orchestrator", "Diagram drawn", { tool: "draw_diagram", params: { intent }, diagram });
   return diagram;
 }
 
@@ -193,14 +195,14 @@ export async function runPipeline(
 
     const { question, reply } = state.intake;
     if (reply) {
-      const diagram = drawDiagram(log, state.intake.diagram, current);
+      const diagram = drawDiagram(log, state.intake, current);
       // Remembered, so "create it" works after a proposed design. An open request stays open.
       await saveConversation(project, {
         ...conversation,
         messages: [
           ...conversation.messages,
           { role: "user", text: state.prompt.slice(0, MAX_REMEMBERED) },
-          { role: "assistant", text: diagram && state.intake.diagram?.type === "proposal" ? `${reply}\n${diagram}` : reply },
+          { role: "assistant", text: diagram && state.intake.intent === "propose" ? `${reply}\n${diagram}` : reply },
         ],
       });
       log("orchestrator", "Run finished", { reply });
@@ -247,9 +249,7 @@ export async function runPipeline(
     } catch (error) {
       log("memory", "Compaction failed", { error: errorText(error) }); // the data is fine; try again next run
     }
-    // A proposal that was just created is now real.
-    const wanted = state.intake.diagram;
-    const diagram = drawDiagram(log, wanted?.type === "proposal" ? { type: "schema", code: "" } : wanted, state.dataset);
+    const diagram = drawDiagram(log, state.intake, state.dataset);
     log("orchestrator", "Run finished", { ...result });
     return { result, diagram };
   } catch (error) {
