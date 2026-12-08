@@ -154,6 +154,9 @@ export const getConversation = (id: string) => request<Conversation>(`/api/conve
 export const sendMessage = (message: MessageInput, id?: string) =>
   sendJson<Conversation>("POST", id ? `/api/conversations/${id}/messages` : "/api/conversations", message);
 
+export const renameConversation = (id: string, title: string) =>
+  sendJson<{ title: string }>("PATCH", `/api/conversations/${encodeURIComponent(id)}`, { title });
+
 export const uploadAttachment = (file: File) =>
   request<Attachment>(`/api/attachments?${query({ name: file.name })}`, {
     method: "POST",

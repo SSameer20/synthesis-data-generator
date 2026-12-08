@@ -8,6 +8,7 @@ const PATHS = {
   arrow: "M5 11l6-6M6 5h5v5",
   close: "M4 4l8 8M12 4l-8 8",
   file: "M4 2h5l3 3v9H4zM9 2v3h3",
+  pen: "M3 13l.7-3L11 2.7 13.3 5 6 12.3zM9.3 4.4l2.3 2.3",
   chevron: "m6 4 4 4-4 4",
 };
 

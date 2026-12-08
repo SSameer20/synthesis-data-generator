@@ -43,6 +43,7 @@ data/                  (git-ignored, override with DATA_DIR)
 ## API
 
 - `POST /api/conversations` `{ text, project?, attachments? }`: new chat. `POST /api/conversations/:id/messages`: next message, also to answer a question.
+- `PATCH /api/conversations/:id` `{ title }`: rename a chat (1 to 60 characters).
 - `GET /api/conversations`, `GET /api/conversations/:id`: poll until the last message is not `running`. Other states: `needs_input`, `replied`, `done`, `partial` (some batches failed, FKs may point to missing rows), `rejected`, `failed`.
 - `POST /api/attachments?name=`: file as body (max 5 MB), returns its text to send with a message.
 - `GET`, `PUT /api/settings`: provider and key. Keys are never returned.

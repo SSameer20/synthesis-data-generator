@@ -71,8 +71,12 @@ button:disabled { cursor: default; opacity: 0.45; }
 .tree-item { display: flex; align-items: center; gap: 6px; width: 100%; padding: 5px 8px; border-radius: 8px; color: var(--text); text-align: left; text-decoration: none; }
 .tree-item:focus-visible { outline-offset: -2px; }
 .tree-row { position: relative; }
-.rename { position: absolute; top: 4px; right: 8px; padding-left: 8px; background: var(--hover); font-size: 13px; opacity: 0; }
-.tree-row:hover .rename, .tree-row:focus-within .rename { opacity: 1; }
+.tree-row:hover > a, .tree-row:hover > .tree-item { background: var(--hover); }
+.rename { position: absolute; inset: 0 0 0 auto; display: grid; place-items: center end; width: 44px; padding: 0 10px 0 0; border-radius: 8px; background: var(--hover); color: var(--muted); opacity: 0; }
+.rename:hover { color: var(--accent); }
+.rename .icon { width: 14px; height: 14px; }
+/* Invisible until the pointer reaches the right end of the row. */
+.rename:hover, .tree-row:has(:focus-visible) .rename { opacity: 1; }
 @media (hover: none) { .rename { opacity: 1; background: var(--side); } }
 .tree-item span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tree-item.file { padding-left: 16px; }

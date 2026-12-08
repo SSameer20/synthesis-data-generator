@@ -99,6 +99,12 @@ export const isRunning = (c: Conversation) => lastReply(c).status === "running";
 /** A busy project cannot start another run or be renamed. */
 export const isBusy = (project: string) => [...conversations.values()].some((c) => isRunning(c) && lastReply(c).project === project);
 
+/** Changes only the title, so the chat keeps its place in the list. PII is redacted, as in messages. */
+export function renameConversation(conversation: Conversation, title: string) {
+  conversation.title = redactPii(title);
+  save();
+}
+
 /** Keeps links working after a project is renamed. */
 export function renameInConversations(from: string, to: string) {
   for (const c of conversations.values()) {

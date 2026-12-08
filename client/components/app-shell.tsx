@@ -3,12 +3,16 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
-import { errorMessage, filePage, getConversations, getFiles, type Attachment, type ConversationSummary, type FileNode, type Status } from "@/lib/api";
+import { errorMessage, filePage, getConversations, getFiles, renameConversation, renameProject, type Attachment, type ConversationSummary, type FileNode, type Status } from "@/lib/api";
 import { FileTree } from "./file-tree";
 import { Icon, Logo } from "./icons";
 import { RenameDialog } from "./rename-dialog";
 
 const REFRESH_MS = 2000;
+
+// Same rules as the server.
+const PROJECT_NAME = /^[A-Za-z0-9](?:[A-Za-z0-9 _-]{0,62}[A-Za-z0-9_-])?$/;
+const MAX_CHAT_NAME = 60;
 
 export interface Draft {
   text: string;
@@ -45,6 +49,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [conversations, setConversations] = useState<ConversationSummary[] | null>(null);
   const [error, setError] = useState("");
   const [renaming, setRenaming] = useState<string | null>(null);
+  const [renamingChat, setRenamingChat] = useState<ConversationSummary | null>(null);
   const [renames, setRenames] = useState(0);
   const [collapsed, setCollapsed] = useState(false);
   const [open, setOpen] = useState({ chats: true, data: true });
@@ -86,7 +91,19 @@ export function AppShell({ children }: { children: ReactNode }) {
     setCollapsed(false);
   }
 
-  function handleRenamed(from: string, to: string) {
+  function projectNameIssue(name: string) {
+    if (projects.some((p) => p !== renaming && p.toLowerCase() === name.toLowerCase())) return "A project with this name already exists.";
+    if (!PROJECT_NAME.test(name)) return "Use up to 64 letters, numbers, spaces, hyphens or underscores.";
+  }
+
+  async function saveChatName(id: string, name: string) {
+    await renameConversation(id, name);
+    setRenamingChat(null);
+    void refresh();
+  }
+
+  async function saveProjectName(from: string, name: string) {
+    const { name: to } = await renameProject(from, name);
     setRenaming(null);
     for (const draft of drafts.current.values()) if (draft.project === from) draft.project = to;
     setRenames(renames + 1);
@@ -112,11 +129,12 @@ export function AppShell({ children }: { children: ReactNode }) {
             {open.chats && (
               <ul className="branch chats">
                 {conversations?.map((c) => (
-                  <li key={c.id}>
+                  <li key={c.id} className="tree-row">
                     <Link href={`/${c.id}`} className={pathname === `/${c.id}` ? "active" : ""} aria-current={pathname === `/${c.id}` ? "page" : undefined} title={c.title}>
                       <span className={`shape ${STATUS[c.status].shape}`} role="img" aria-label={STATUS[c.status].label} title={STATUS[c.status].label} />
                       <span className="ellipsis">{c.title}</span>
                     </Link>
+                    <button className="rename" title="Rename" aria-label={`Rename ${c.title}`} onClick={() => setRenamingChat(c)}><Icon name="pen" /></button>
                   </li>
                 ))}
                 {conversations?.length === 0 && <li className="hint">No chats yet.</li>}
@@ -139,7 +157,16 @@ export function AppShell({ children }: { children: ReactNode }) {
         <main className="main">{children}</main>
       </div>
       {renaming && (
-        <RenameDialog project={renaming} projects={projects} onRenamed={(name) => handleRenamed(renaming, name)} onClose={() => setRenaming(null)} />
+        <RenameDialog kind="project" current={renaming} validate={projectNameIssue} onSave={(name) => saveProjectName(renaming, name)} onClose={() => setRenaming(null)} />
+      )}
+      {renamingChat && (
+        <RenameDialog
+          kind="chat"
+          current={renamingChat.title}
+          validate={(name) => (name.length > MAX_CHAT_NAME ? `Use up to ${MAX_CHAT_NAME} characters.` : undefined)}
+          onSave={(name) => saveChatName(renamingChat.id, name)}
+          onClose={() => setRenamingChat(null)}
+        />
       )}
     </ShellContext>
   );

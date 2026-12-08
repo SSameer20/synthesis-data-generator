@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { filePage, type FileNode } from "@/lib/api";
+import { Icon } from "./icons";
 
 interface Props {
   nodes: FileNode[];
@@ -39,7 +40,7 @@ function Folder({ node, selected, onRename }: Props & { node: FileNode }) {
           <span>{node.name}</span>
         </button>
         {onRename && (
-          <button className="text-button rename" aria-label={`Rename ${node.name}`} onClick={() => onRename(node.name)}>Rename</button>
+          <button className="rename" title="Rename" aria-label={`Rename ${node.name}`} onClick={() => onRename(node.name)}><Icon name="pen" /></button>
         )}
       </div>
       {open && <FileTree nodes={node.children!} selected={selected} />}
