@@ -5,7 +5,7 @@ Two independent npm packages (no root package/workspace). Goals: `ARCHITECTURE.m
 - `server/`: Node + TypeScript (ESM), Express 5. Entry `src/index.ts`, port 4000 (`PORT`). Routes: `GET /api/health`, `POST /api/runs`, `GET /api/runs/:id`, `GET /api/files`, `/api/files/table`, `/api/files/raw`. Dataset pipeline in `src/pipeline/` (see `ARCHITECTURE.md`).
 - `client/`: Next.js App Router + TypeScript, port 3000. Dashboard in `components/`, API calls in `lib/api.ts`. `next.config.ts` rewrites `/api/*` to the server (`API_URL`, default `http://localhost:4000`, read at build time for `npm start`), so no CORS setup.
 
-Run inside each package: `npm install`, `npm run dev`, `npm run build`, `npm start`.
+Run both in dev: `./dev.sh`. Or inside each package: `npm install`, `npm run dev`, `npm run build`, `npm start`.
 
 Server scripts load `server/.env` via Node `--env-file-if-exists` (no dotenv); needs `OPENAI_API_KEY`; optional `OPENAI_MODEL` (default `gpt-6-luna`). Restart after editing `.env`.
 
