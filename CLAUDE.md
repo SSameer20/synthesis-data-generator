@@ -7,6 +7,6 @@ Two independent npm packages (no root package/workspace). Goals: `ARCHITECTURE.m
 
 Run inside each package: `npm install`, `npm run dev`, `npm run build`, `npm start`.
 
-Server scripts load `server/.env` via Node `--env-file-if-exists` (no dotenv); needs `GOOGLE_API_KEY` for `src/agent/gemini.ts`. Restart after editing `.env`.
+Server scripts load `server/.env` via Node `--env-file-if-exists` (no dotenv); needs `OPENAI_API_KEY`; optional `OPENAI_MODEL` (default `gpt-6-luna`). Restart after editing `.env`.
 
 Server relative imports need `.js` extension (NodeNext). Server tests: `npm test` (fake LLM, no API key). No lint yet.

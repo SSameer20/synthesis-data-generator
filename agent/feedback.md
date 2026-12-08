@@ -28,3 +28,9 @@
 - Junction tables can repeat a pair; composite keys are not supported.
 - PII redaction misses names and street addresses.
 - Run status is in memory; failed batches cannot be resumed.
+
+## Switch to OpenAI
+- **OpenAI replaces Gemini everywhere** (pipeline and `/api/model`); `@langchain/google` removed.
+- **Default model `gpt-6-luna`**: low-cost tier with structured output. Change with `OPENAI_MODEL`.
+- **Custom request pacing removed.** It was for Gemini's 15/min free tier; LangChain handles OpenAI rate limits.
+- Checked against a mock OpenAI server only; live run needs `OPENAI_API_KEY`.

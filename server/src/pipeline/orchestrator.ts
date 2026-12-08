@@ -1,7 +1,7 @@
 import { Annotation, END, Send, START, StateGraph } from "@langchain/langgraph";
 import { generateBatch, type Batch, type UsedValues } from "./generator.js";
 import { guardrail, RejectedError } from "./guardrail.js";
-import { askGemini, type AskLlm } from "./llm.js";
+import { askOpenAi, type AskLlm } from "./llm.js";
 import { research } from "./research.js";
 import type { Dataset } from "./schema.js";
 import { createVersion, readSchema } from "./storage.js";
@@ -73,7 +73,7 @@ function buildGraph(ask: AskLlm) {
     .compile();
 }
 
-export async function runPipeline(input: { prompt: string; project?: string }, ask: AskLlm = askGemini) {
+export async function runPipeline(input: { prompt: string; project?: string }, ask: AskLlm = askOpenAi) {
   const state = await buildGraph(ask).invoke(input, { maxConcurrency: PARALLEL_GENERATORS });
   return {
     project: state.project!,

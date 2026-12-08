@@ -14,7 +14,7 @@ POST /api/runs -> guardrail -> research -> plan -> generator x N (5 in parallel)
 | generator | `generator.ts` | Reads the version schema, gets 100 rows per LLM call, validates cells, appends to CSV |
 
 - Code fills PKs, FKs, uuids and unique integers; the LLM fills the rest.
-- `llm.ts` paces Gemini calls (`GEMINI_RPM`, default 15).
+- `llm.ts` calls OpenAI (`OPENAI_API_KEY`; `OPENAI_MODEL`, default `gpt-6-luna`) and retries on rate limits.
 - Limit: 100,000 rows per run.
 
 ```

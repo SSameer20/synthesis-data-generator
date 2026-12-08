@@ -1,11 +1,11 @@
 import express from "express";
 import { Agent } from "./agent/agent.js";
-import { google_agent } from "./agent/gemini.js";
+import { openai_agent } from "./agent/openai.js";
 import { getRun, startRun } from "./pipeline/runs.js";
 import { projectExists } from "./pipeline/storage.js";
 
 const app = express();
-const agent = new Agent(google_agent);
+const agent = new Agent(openai_agent);
 const port = Number(process.env.PORT ?? 4000);
 
 app.use(express.json());
