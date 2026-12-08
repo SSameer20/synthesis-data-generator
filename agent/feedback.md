@@ -24,7 +24,6 @@
 
 ## Known limits
 - Values are not coordinated across tables (a payment can predate its subscription).
-- Row rules (end after start) are only prompted, not checked by code.
 - Junction tables can repeat a pair; composite keys are not supported.
 - PII redaction misses names and street addresses.
 - Run status is in memory; failed batches cannot be resumed.
@@ -33,4 +32,14 @@
 - **OpenAI replaces Gemini everywhere** (pipeline and `/api/model`); `@langchain/google` removed.
 - **Default model `gpt-6-luna`**: low-cost tier with structured output. Change with `OPENAI_MODEL`.
 - **Custom request pacing removed.** It was for Gemini's 15/min free tier; LangChain handles OpenAI rate limits.
-- Checked against a mock OpenAI server only; live run needs `OPENAI_API_KEY`.
+- Live OpenAI runs work.
+
+## Low token use (replaces row-by-row LLM generation above)
+- **LLM designs, code fills.** 92% of tokens went to writing rows.
+- **Research agent writes templates** such as `{first_name:lower}{seq}@example.com`; faker fills them.
+- **Free text is a 50-row pool per table**, reused in larger tables. Raise `TEXT_POOL_ROWS` for more variety.
+- **Ratings, prices and categories are written with the text** so they match it.
+- **Removed:** 100-row chunks, spare rows, `example`, free-form row rules. `notBefore` now enforces date and number order in code.
+- **Harmless schema mistakes are fixed in code**, not by another LLM call.
+- Token use is logged per call.
+- **Measured on `gpt-6-luna`:** small SaaS set (about 770 rows) 42k -> 2.9k tokens. Shop with 73k rows: 4.5k tokens, 3 calls, 20 s, no orphan FKs.

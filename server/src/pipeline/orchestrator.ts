@@ -1,5 +1,5 @@
 import { Annotation, END, Send, START, StateGraph } from "@langchain/langgraph";
-import { generateBatch, type Batch, type UsedValues } from "./generator.js";
+import { generateBatch, type Batch, type RunCache } from "./generator.js";
 import { guardrail, RejectedError } from "./guardrail.js";
 import { askOpenAi, type AskLlm } from "./llm.js";
 import { research } from "./research.js";
@@ -40,7 +40,7 @@ export function planBatches(dataset: Dataset, project: string, version: string):
 
 /** guardrail -> research -> plan -> generators in parallel, one per batch */
 function buildGraph(ask: AskLlm) {
-  const used: UsedValues = new Map();
+  const cache: RunCache = { pools: new Map(), used: new Map() };
 
   return new StateGraph(State)
     .addNode("guardrail", async ({ prompt }) => ({ prompt: await guardrail(ask, prompt) }))
@@ -58,7 +58,8 @@ function buildGraph(ask: AskLlm) {
       const batch = input as unknown as Batch; // Send passes a Batch instead of the graph state
       const result: BatchResult = { table: batch.table, written: 0 };
       try {
-        await generateBatch(ask, batch, used, (rows) => (result.written += rows));
+        await generateBatch(ask, batch, cache);
+        result.written = batch.count;
       } catch (error) {
         // Record the failure so the other batches can still finish.
         result.error = error instanceof Error ? error.message : String(error);

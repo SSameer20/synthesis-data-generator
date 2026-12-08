@@ -9,11 +9,12 @@ POST /api/runs -> guardrail -> research -> plan -> generator x N (5 in parallel)
 | Step | File | Does |
 | --- | --- | --- |
 | guardrail | `guardrail.ts` | Redacts PII (email, card, IP, SSN, phone), then LLM blocks prompt injection |
-| research | `research.ts`, `schema.ts` | LLM writes tables, columns, rules, keys, row counts; code validates and sends problems back |
+| research | `research.ts`, `schema.ts` | LLM writes tables, keys, constraints, string templates, row counts; code validates and sends problems back |
 | plan | `orchestrator.ts` | Creates the version folder, splits tables into 1000-row batches |
-| generator | `generator.ts` | Reads the version schema, gets 100 rows per LLM call, validates cells, appends to CSV |
+| generator | `generator.ts` | Reads the version schema, fills rows in code, appends to CSV. One LLM call per table that has free text |
 
-- Code fills PKs, FKs, uuids and unique integers; the LLM fills the rest.
+- Tokens do not grow with rows: code fills keys, numbers, dates, categories and templated strings (`template.ts`, faker).
+- The LLM writes free text once per table: `TEXT_POOL_ROWS` (default 50) rows, reused in larger tables. Tables up to 20 rows with categories or numbers are LLM-written too.
 - `llm.ts` calls OpenAI (`OPENAI_API_KEY`; `OPENAI_MODEL`, default `gpt-6-luna`) and retries on rate limits.
 - Limit: 100,000 rows per run.
 

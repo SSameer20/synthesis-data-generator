@@ -2,11 +2,15 @@ import { createHash, randomInt, randomUUID } from "node:crypto";
 import path from "node:path";
 import * as z from "zod";
 import type { AskLlm } from "./llm.js";
-import { checkCell, getTable, isCodeGenerated, type Column, type Dataset, type Table } from "./schema.js";
+import { checkCell, getRange, getTable, isFreeText, isTextContext, type Column, type Dataset, type Table } from "./schema.js";
 import { appendRows, readSchema, versionDir } from "./storage.js";
+import { renderTemplate } from "./template.js";
 
-const CHUNK_ROWS = 100;
-const ATTEMPTS = 6;
+/** Free-text rows the LLM writes per table. Larger tables reuse them. */
+const TEXT_POOL_ROWS = Number(process.env.TEXT_POOL_ROWS) || 50;
+/** Tables this small (plans, categories) are written by the LLM: cheap, and their values must fit together. */
+const SMALL_TABLE_ROWS = 20;
+const POOL_ATTEMPTS = 3;
 
 /** One generator's share of a table: rows `start` to `start + count - 1`. */
 export interface Batch {
@@ -17,130 +21,90 @@ export interface Batch {
   count: number;
 }
 
-/** Values already used by unique columns, shared by all batches of a run. */
-export type UsedValues = Map<string, Set<string>>;
+type Row = Record<string, string>;
 
-const SYSTEM = `You generate realistic, varied synthetic table rows. Return "rows": one object per row, with every value written as a string.
-Follow every column constraint and row rule. Use "" for null, only in nullable columns. Dates are YYYY-MM-DD, datetimes YYYY-MM-DDTHH:MM:SSZ, booleans true/false. Never use real people's data.`;
+/** Shared by all batches of one run. */
+export interface RunCache {
+  /** Free-text rows per table, so parallel batches pay for one LLM call. */
+  pools: Map<string, Promise<Row[]>>;
+  /** Values already used by unique free-text columns. */
+  used: Map<string, Set<string>>;
+}
 
-/** Generates one batch, appending each finished chunk to the table's CSV so a late failure keeps earlier rows. */
-export async function generateBatch(
-  ask: AskLlm,
-  batch: Batch,
-  used: UsedValues,
-  onWritten: (rows: number) => void,
-): Promise<void> {
+const SYSTEM = `Write realistic, varied synthetic data. Each row must make sense as a whole. Keep text short. Every value is a string; "" means null. No real people's data.`;
+
+/** Generates one batch and appends it to the table's CSV in a single write. */
+export async function generateBatch(ask: AskLlm, batch: Batch, cache: RunCache): Promise<void> {
   const dataset = await readSchema(batch.project, batch.version);
   const table = getTable(dataset, batch.table);
-  const llmColumns = table.columns.filter((c) => !isCodeGenerated(c));
 
-  const file = path.join(versionDir(batch.project, batch.version), `${table.name}.csv`);
-  const header = table.columns.map((c) => c.name);
-
-  for (let done = 0; done < batch.count; done += CHUNK_ROWS) {
-    const count = Math.min(CHUNK_ROWS, batch.count - done);
-    const content = llmColumns.length ? await generateChunk(ask, table, llmColumns, count, used) : [];
-    const rows = Array.from({ length: count }, (_, i) =>
-      table.columns.map((c) =>
-        isCodeGenerated(c) ? codeValue(dataset, batch, c, batch.start + done + i) : content[i][llmColumns.indexOf(c)],
-      ),
-    );
-    await appendRows(file, header, rows);
-    onWritten(count);
+  let pool = cache.pools.get(table.name);
+  if (!pool) {
+    pool = createTextPool(ask, table);
+    cache.pools.set(table.name, pool);
   }
+  const texts = await pool;
+
+  const rows = Array.from({ length: batch.count }, (_, i) => {
+    const index = batch.start + i;
+    // Use every pool row once before repeating.
+    const row: Row = texts.length ? { ...texts[index % texts.length] } : {};
+    const words = new Map<string, string>();
+    for (const c of table.columns) {
+      row[c.name] ??= createValue(dataset, batch, c, index, row, words);
+      if (c.unique && isFreeText(c)) row[c.name] = makeUnique(cache, `${table.name}.${c.name}`, row[c.name], index);
+    }
+    return table.columns.map((c) => row[c.name]);
+  });
+  const file = path.join(versionDir(batch.project, batch.version), `${table.name}.csv`);
+  await appendRows(file, table.columns.map((c) => c.name), rows);
 }
 
-/** Asks for rows until `count` valid ones exist, reporting errors back to the model. */
-async function generateChunk(ask: AskLlm, table: Table, columns: Column[], count: number, used: UsedValues) {
-  // Named fields: with plain arrays the model often returned rows with missing cells.
-  const rowsSchema = z.object({
+/** One LLM call for the table's free text, plus related categories and numbers so they fit together. */
+async function createTextPool(ask: AskLlm, table: Table): Promise<Row[]> {
+  const columns = table.columns.filter((c) => isFreeText(c) || isTextContext(c));
+  if (columns.length === 0 || (table.rows > SMALL_TABLE_ROWS && !columns.some(isFreeText))) return [];
+  const schema = z.object({
     rows: z.array(z.object(Object.fromEntries(columns.map((c) => [c.name, z.string()])))),
   });
-  const valid: string[][] = [];
-  let problems: string[] = [];
+  const count = Math.min(TEXT_POOL_ROWS, table.rows);
+  const lines = columns.map((c) => {
+    const { min, max } = getRange(c);
+    const rule = c.allowedValues ? ` (${c.allowedValues.join("|")})` : c.type === "string" ? "" : ` (${c.type} ${min} to ${max})`;
+    return `${c.name}: ${c.description}${rule}${c.nullable ? " (nullable)" : ""}`;
+  });
+  const user = `Table ${table.name}: ${table.description}\n${lines.join("\n")}\nWrite ${count} rows.`;
 
-  for (let attempt = 1; attempt <= ATTEMPTS && valid.length < count; attempt++) {
-    // The 5% spare rows below replace invalid ones without another call.
-    // Parallel calls share a prompt, so random initials push them towards different rows.
-    const initials = Array.from({ length: 4 }, () => String.fromCharCode(65 + randomInt(26))).join(", ");
-    const user = [
-      `Table ${table.name}: ${table.description}`,
-      `Columns:\n${columns.map(describeColumn).join("\n")}`,
-      table.rules.length ? `Row rules:\n${table.rules.join("\n")}` : "",
-      `Generate exactly ${Math.ceil((count - valid.length) * 1.05)} rows. If there are person or company names, favour ones starting with ${initials}; keep everything else natural and varied.`,
-      problems.length ? `Avoid these earlier mistakes:\n${problems.slice(0, 10).join("\n")}` : "",
-    ].filter(Boolean).join("\n\n");
-
-    let rows: string[][];
+  let problem = "";
+  for (let attempt = 1; attempt <= POOL_ATTEMPTS; attempt++) {
     try {
-      const reply = await ask(rowsSchema, SYSTEM, user);
-      rows = reply.rows.map((row) => columns.map((c) => row[c.name]));
+      const { rows } = await ask(schema, SYSTEM, user);
+      const valid = rows.filter((row) => columns.every((c) => checkCell(c, row[c.name]) === null));
+      // A slightly short pool is fine; asking again would cost more than it adds.
+      if (valid.length >= count / 2) return valid;
+      problem = `only ${valid.length}/${count} valid rows`;
     } catch (error) {
-      problems = [String(error).slice(0, 300)];
-      continue;
-    }
-    problems = [];
-    for (const row of rows) {
-      if (valid.length === count) break;
-      const problem = acceptRow(table, columns, row, used);
-      if (problem) problems.push(problem);
-      else valid.push(row);
+      problem = String(error).slice(0, 300);
     }
   }
-  if (valid.length < count) {
-    throw new Error(`${table.name}: only ${valid.length}/${count} valid rows after ${ATTEMPTS} attempts. ${problems[0] ?? ""}`);
-  }
-  return valid;
+  throw new Error(`${table.name}: could not create text. ${problem}`);
 }
 
-function describeColumn(c: Column): string {
-  const { name, type, description, nullable, unique, allowedValues, pattern, min, max } = c;
-  return JSON.stringify({ name, type, description, nullable, unique, allowedValues, pattern, min, max });
+function makeUnique(cache: RunCache, key: string, value: string, index: number): string {
+  if (value === "") return value;
+  const used = cache.used.get(key) ?? new Set<string>();
+  cache.used.set(key, used);
+  let result = value;
+  for (let n = index + 1; used.has(result); n++) result = `${value} ${n}`;
+  used.add(result);
+  return result;
 }
 
-/** Validates a row and reserves its unique values. Returns the problem, or null if accepted. */
-function acceptRow(table: Table, columns: Column[], row: string[], used: UsedValues): string | null {
-  for (const [i, c] of columns.entries()) {
-    const problem = checkCell(c, row[i]);
-    if (problem) return `${c.name}: "${row[i].slice(0, 100)}" ${problem}`;
-  }
-
-  const claims: [Set<string>, string][] = [];
-  for (const [i, c] of columns.entries()) {
-    if (!c.unique || row[i] === "") continue;
-    const key = `${table.name}.${c.name}`;
-    const taken = used.get(key) ?? new Set<string>();
-    used.set(key, taken);
-    const value = makeUnique(c, row[i], taken);
-    if (value === null) return `${c.name}: "${row[i].slice(0, 100)}" is already used`;
-    row[i] = value;
-    claims.push([taken, value]);
-  }
-  for (const [taken, value] of claims) taken.add(value);
-  return null;
-}
-
-/** Keeps a free value, otherwise tries small edits that still satisfy the column rules. */
-function makeUnique(c: Column, value: string, taken: Set<string>): string | null {
-  if (!taken.has(value)) return value;
-  for (let i = 0; i < 20; i++) {
-    const suffix = String(randomInt(10, 1_000_000));
-    const at = value.indexOf("@");
-    const candidates = [
-      at > 0 ? value.slice(0, at) + suffix + value.slice(at) : `${value} ${suffix}`,
-      value.replace(/\d/g, () => String(randomInt(10))),
-    ];
-    const free = candidates.find((v) => !taken.has(v) && checkCell(c, v) === null);
-    if (free) return free;
-  }
-  return null;
-}
-
-function codeValue(dataset: Dataset, batch: Batch, c: Column, index: number): string {
+function createValue(dataset: Dataset, batch: Batch, c: Column, index: number, row: Row, words: Map<string, string>): string {
   if (c.primaryKey) return primaryKeyValue(dataset, batch, batch.table, index);
+  if (c.references && c.unique) return primaryKeyValue(dataset, batch, c.references, index);
+  if (c.nullable && randomInt(10) === 0) return "";
   if (c.references) {
-    if (c.unique) return primaryKeyValue(dataset, batch, c.references, index);
-    if (c.nullable && randomInt(10) === 0) return "";
     // A self reference points to an earlier row, so hierarchies have no loops.
     const selfReference = c.references === batch.table;
     if (selfReference && index === 0 && c.nullable) return "";
@@ -148,7 +112,33 @@ function codeValue(dataset: Dataset, batch: Batch, c: Column, index: number): st
     return primaryKeyValue(dataset, batch, c.references, randomInt(parents));
   }
   if (c.type === "uuid") return randomUUID();
-  return String(Number(c.min ?? 1) + index);
+  if (c.type === "boolean") return String(randomInt(2) === 1);
+  if (c.allowedValues) return pickCommonFirst(c.allowedValues);
+  if (c.template) return renderTemplate(c.template, index, words);
+  return rangedValue(c, index, c.notBefore ? row[c.notBefore] : "");
+}
+
+/** Values are listed most common first: the second is picked half as often as the first, the third a third. */
+function pickCommonFirst(values: string[]): string {
+  let roll = Math.random() * values.reduce((sum, _, i) => sum + 1 / (i + 1), 0);
+  return values.find((_, i) => (roll -= 1 / (i + 1)) < 0) ?? values[0];
+}
+
+/** A number or date between min and max, and not below `floor` when given. */
+function rangedValue(c: Column, index: number, floor: string): string {
+  const range = getRange(c);
+  if (c.type === "integer" && c.unique) return String(range.min + index);
+  const isDate = c.type === "date" || c.type === "datetime";
+  const min = floor ? Math.max(range.min, isDate ? Date.parse(floor) : Number(floor)) : range.min;
+  // Count in whole units (days, seconds, cents) so both ends are possible and rounding stays in range.
+  const unit = { date: 86_400_000, datetime: 1000, decimal: 0.01 }[c.type as string] ?? 1;
+  const steps = Math.floor((range.max - min) / unit + 1e-6);
+  // Amounts lean towards the low end, as real prices do.
+  const random = c.type === "decimal" ? Math.random() ** 2 : Math.random();
+  const value = min + Math.floor(random * (steps + 1)) * unit;
+  if (c.type === "date") return new Date(value).toISOString().slice(0, 10);
+  if (c.type === "datetime") return new Date(value).toISOString().replace(/\.\d+Z$/, "Z");
+  return c.type === "decimal" ? value.toFixed(2) : String(value);
 }
 
 /** Depends only on the row index, so children can reference parents not generated yet. */

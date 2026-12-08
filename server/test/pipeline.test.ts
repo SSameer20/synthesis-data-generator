@@ -16,98 +16,121 @@ const { projectExists } = await import("../src/pipeline/storage.js");
 after(() => rm(dir, { recursive: true }));
 
 const col = (name: string, type: Column["type"], extra: Partial<Column> = {}): Column => ({
-  name, type, description: "", primaryKey: false, nullable: false, unique: false,
-  references: null, allowedValues: null, pattern: null, min: null, max: null, example: "pro", ...extra,
+  name, type, description: "", primaryKey: false, nullable: false, unique: false, references: null,
+  allowedValues: null, template: null, pattern: null, min: null, max: null, notBefore: null, ...extra,
 });
 
 const dataset: Dataset = {
-  description: "test",
   tables: [
     {
-      name: "subscription", description: "", rows: 2500, rules: [],
+      name: "subscription", description: "", rows: 2500,
       columns: [
         col("id", "integer", { primaryKey: true }),
         col("user_id", "uuid", { references: "user" }),
         col("plan", "string", { allowedValues: ["free", "pro"] }),
+        col("price", "decimal", { min: "0.10", max: "0.30" }),
+        col("start_date", "date", { min: "2024-01-01", max: "2024-01-10" }),
+        col("end_date", "date", { min: "2024-01-01", max: "2024-01-10", notBefore: "start_date" }),
       ],
     },
     {
-      name: "user", description: "", rows: 10_000, rules: [],
+      name: "user", description: "", rows: 10_000,
       columns: [
         col("id", "uuid", { primaryKey: true }),
         col("manager_id", "uuid", { references: "user", nullable: true }),
-        col("email", "string", { unique: true, pattern: "[^@ ]+@example\\.com", example: "a@example.com" }),
+        col("first", "string", { template: "{first_name:lower}" }),
+        col("email", "string", { unique: true, template: "{first_name:lower}.{seq}@example.com", pattern: "[a-z0-9]+\\.\\d{6}@example\\.com" }),
       ],
     },
     {
-      name: "profile", description: "", rows: 10_000, rules: [],
-      columns: [col("id", "string", { primaryKey: true }), col("user_id", "uuid", { references: "user", unique: true })],
+      name: "review", description: "", rows: 10_000,
+      columns: [
+        col("id", "string", { primaryKey: true }),
+        col("user_id", "uuid", { references: "user", unique: true }),
+        col("title", "string", { unique: true }),
+        col("mood", "string", { allowedValues: ["good", "bad"] }),
+      ],
     },
   ],
 };
 
-/** Always returns the same email and one invalid row per call. */
-const fakeLlm = (overrides: { allowed?: boolean; failTable?: string } = {}): AskLlm => async (schema, _system, user) => {
-  if (user.startsWith("<request>")) return schema.parse({ allowed: overrides.allowed ?? true, reason: "test" });
-  if (!user.startsWith("Table ")) return schema.parse(dataset);
-  if (overrides.failTable && user.startsWith(`Table ${overrides.failTable}:`)) throw new Error("model down");
-  const count = Number(/exactly (\d+) rows/.exec(user)![1]);
-  const row = { email: "a@example.com", plan: "pro" };
-  return schema.parse({ rows: [{ email: "bad value", plan: "bad value" }, ...Array.from({ length: count }, () => row)] });
-};
+function fakeLlm(overrides: { allowed?: boolean; failText?: boolean } = {}) {
+  let calls = 0;
+  const ask: AskLlm = async (schema, _system, user) => {
+    calls++;
+    if (user.startsWith("<request>")) return schema.parse({ allowed: overrides.allowed ?? true, reason: "test" });
+    if (!user.startsWith("Table ")) return schema.parse(dataset);
+    if (overrides.failText) throw new Error("model down");
+    return schema.parse({
+      rows: [{ title: "x", mood: "invalid" }, ...Array.from({ length: 49 }, (_, i) => ({ title: `t${i}`, mood: "good" }))],
+    });
+  };
+  return { ask, calls: () => calls };
+}
 
 const readCsv = async (...parts: string[]) =>
   (await readFile(path.join(dir, ...parts), "utf8")).trimEnd().split("\n").map((line) => line.split(","));
 
-test("10k rows: exact counts, one header, unique values, valid relations, then v2", async () => {
-  const run = await runPipeline({ prompt: "users" }, fakeLlm());
+test("22.5k rows from 3 LLM calls: exact counts, rules and relations hold, then v2", async () => {
+  const llm = fakeLlm();
+  const run = await runPipeline({ prompt: "users" }, llm.ask);
   assert.deepEqual(run.errors, []);
   assert.equal(run.version, "v1");
+  assert.equal(llm.calls(), 3);
 
   const [userHeader, ...users] = await readCsv(run.project, "v1", "user.csv");
   const [, ...subscriptions] = await readCsv(run.project, "v1", "subscription.csv");
-  const [, ...profiles] = await readCsv(run.project, "v1", "profile.csv");
-  assert.deepEqual(userHeader, ["id", "manager_id", "email"]);
-  assert.deepEqual([users.length, subscriptions.length, profiles.length], [10_000, 2500, 10_000]);
+  const [, ...reviews] = await readCsv(run.project, "v1", "review.csv");
+  assert.deepEqual(userHeader, ["id", "manager_id", "first", "email"]);
+  assert.deepEqual([users.length, subscriptions.length, reviews.length], [10_000, 2500, 10_000]);
 
   const ids = new Set(users.map((u) => u[0]));
   assert.equal(ids.size, 10_000);
-  assert.equal(new Set(users.map((u) => u[2])).size, 10_000);
+  assert.equal(new Set(users.map((u) => u[3])).size, 10_000);
+  assert.ok(users.every((u) => (u[1] === "" || ids.has(u[1])) && u[3].startsWith(`${u[2]}.`)));
   assert.equal(new Set(subscriptions.map((s) => s[0])).size, 2500);
-  assert.ok(subscriptions.every((s) => ids.has(s[1]) && s[2] === "pro"));
-  assert.ok(users.every((u) => u[1] === "" || ids.has(u[1])));
-  assert.equal(new Set(profiles.map((p) => p[1])).size, 10_000);
-  assert.ok(profiles.every((p) => ids.has(p[1])));
+  for (const [, userId, plan, price, start, end] of subscriptions) {
+    assert.ok(ids.has(userId) && ["free", "pro"].includes(plan));
+    assert.ok(Number(price) >= 0.1 && Number(price) <= 0.3, price);
+    assert.ok(start >= "2024-01-01" && start <= end && end <= "2024-01-10", `${start} ${end}`);
+  }
+  assert.equal(new Set(reviews.map((r) => r[1])).size, 10_000);
+  assert.equal(new Set(reviews.map((r) => r[2])).size, 10_000);
+  assert.ok(reviews.every((r) => ids.has(r[1]) && r[3] === "good"));
 
-  const next = await runPipeline({ prompt: "change", project: run.project }, fakeLlm());
+  const next = await runPipeline({ prompt: "change", project: run.project }, fakeLlm().ask);
   assert.deepEqual([next.project, next.version], [run.project, "v2"]);
   assert.equal((await readCsv(run.project, "v1", "user.csv")).length, 10_001);
   assert.equal((await readCsv(run.project, "v2", "user.csv")).length, 10_001);
 });
 
 test("a failing table is reported while others finish", async () => {
-  const run = await runPipeline({ prompt: "x" }, fakeLlm({ failTable: "subscription" }));
-  assert.equal(run.errors.length, 3);
-  assert.deepEqual(run.tables.map((t) => t.writtenRows), [0, 10_000, 10_000]);
+  const llm = fakeLlm({ failText: true });
+  const run = await runPipeline({ prompt: "x" }, llm.ask);
+  assert.equal(run.errors.length, 10);
+  assert.equal(llm.calls(), 5);
+  assert.deepEqual(run.tables.map((t) => t.writtenRows), [2500, 10_000, 0]);
 });
 
 test("guardrail blocks and redacts", async () => {
-  await assert.rejects(runPipeline({ prompt: "x" }, fakeLlm({ allowed: false })), /blocked/);
+  await assert.rejects(runPipeline({ prompt: "x" }, fakeLlm({ allowed: false }).ask), /blocked/);
   const text = redactPii("jo@corp.com 4111 1111 1111 1111, 123-45-6789, (415) 555-2671, +14155552671; 10000 rows from 2024-01-01");
   assert.doesNotMatch(text, /corp|4111|6789|2671/);
   assert.match(text, /10000 rows from 2024-01-01/);
 });
 
-test("rules: bad relations, dates, slow patterns, unsafe project ids", async () => {
-  const broken = structuredClone(dataset);
-  broken.tables[0].columns[1].references = "missing";
-  assert.match(findSchemaProblems(broken).join(), /unknown table/);
+test("rules: bad relations, templates, slow patterns, unsafe project ids", async () => {
   assert.deepEqual(findSchemaProblems(dataset), []);
-  const escaped = structuredClone(dataset);
-  escaped.tables[1].columns[2].pattern = ".+@.+\\\\..+";
-  assert.match(findSchemaProblems(escaped).join(), /escaping/);
-  assert.ok(checkCell(col("d", "date"), "2024-02-31"));
-  assert.equal(checkCell(col("d", "date", { min: "2024-01-01" }), "2024-02-29"), null);
+  const problemsWith = (table: number, column: number, change: Partial<Column>) => {
+    const copy = structuredClone(dataset);
+    Object.assign(copy.tables[table].columns[column], change);
+    return findSchemaProblems(copy).join();
+  };
+  assert.match(problemsWith(0, 1, { references: "missing" }), /unknown table/);
+  assert.match(problemsWith(1, 3, { pattern: ".+@.+\\\\..+" }), /escaping/);
+  assert.match(problemsWith(1, 3, { template: "{constructor}{seq}" }), /unknown placeholder/);
+  assert.match(problemsWith(1, 3, { template: "{first_name}", pattern: null }), /needs \{seq\}/);
+  assert.match(problemsWith(0, 5, { max: "2024-01-05" }), /max must be at least/);
   assert.ok(checkCell(col("s", "string", { pattern: "(a+)+" }), "a".repeat(40) + "!"));
   assert.equal(await projectExists("../server"), false);
 });
