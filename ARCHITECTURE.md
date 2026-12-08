@@ -32,3 +32,10 @@ data/                  (git-ignored, override with DATA_DIR)
 
 - `POST /api/runs` `{ "prompt": "..." }`: new project. Add `"project": "project-..."` to create its next version. Returns `runId`.
 - `GET /api/runs/:id`: `running`, `done`, `partial` (some batches failed, FKs may point to missing rows), `rejected` or `failed`.
+- `GET /api/files`: data folder as a tree.
+- `GET /api/files/table?path=&page=&search=`: 50 parsed CSV rows.
+- `GET /api/files/raw?path=`: the file itself.
+
+## Dashboard (`client/`)
+
+Sidebar: Generate, and the data folder tree. Main area: prompt form with run progress, CSV table (search, paging, download) or schema view. No auth; demo only.

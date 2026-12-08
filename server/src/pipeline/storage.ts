@@ -3,7 +3,7 @@ import { access, appendFile, mkdir, readFile, readdir, writeFile } from "node:fs
 import path from "node:path";
 import { datasetSchema, type Dataset } from "./schema.js";
 
-const DATA_DIR = path.resolve(process.env.DATA_DIR ?? path.join(import.meta.dirname, "../../../data"));
+export const DATA_DIR = path.resolve(process.env.DATA_DIR ?? path.join(import.meta.dirname, "../../../data"));
 const PROJECT_ID = /^project-[a-z0-9-]{1,64}$/;
 
 function projectDir(project: string): string {

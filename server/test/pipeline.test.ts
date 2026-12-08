@@ -13,6 +13,7 @@ const { runPipeline } = await import("../src/pipeline/orchestrator.js");
 const { redactPii } = await import("../src/pipeline/guardrail.js");
 const { checkCell, findSchemaProblems } = await import("../src/pipeline/schema.js");
 const { projectExists } = await import("../src/pipeline/storage.js");
+const { listFiles, parseCsv, readCsvPage, resolveDataFile } = await import("../src/pipeline/files.js");
 after(() => rm(dir, { recursive: true }));
 
 const col = (name: string, type: Column["type"], extra: Partial<Column> = {}): Column => ({
@@ -133,4 +134,22 @@ test("rules: bad relations, templates, slow patterns, unsafe project ids", async
   assert.match(problemsWith(0, 5, { max: "2024-01-05" }), /max must be at least/);
   assert.ok(checkCell(col("s", "string", { pattern: "(a+)+" }), "a".repeat(40) + "!"));
   assert.equal(await projectExists("../server"), false);
+});
+
+test("file browser: parsing, tree, paging, search, safe paths", async () => {
+  assert.deepEqual(parseCsv('a,b\n"x, ""y""\nz",\n'), [["a", "b"], ['x, "y"\nz', ""]]);
+  assert.deepEqual(parseCsv('a\n""\nb'), [["a"], [""], ["b"]]);
+  assert.deepEqual(parseCsv(""), []);
+
+  const run = await runPipeline({ prompt: "x" }, fakeLlm().ask);
+  const project = (await listFiles()).find((n) => n.name === run.project)!;
+  assert.deepEqual(project.children!.map((n) => n.name), ["v1", "schema.json"]);
+
+  const file = resolveDataFile(`${run.project}/v1/user.csv`)!;
+  const last = await readCsvPage(file, 200, 50, "");
+  assert.deepEqual([last.totalRows, last.rows.length], [10_000, 50]);
+  assert.equal((await readCsvPage(file, 1, 50, ".000042@")).totalRows, 1);
+  for (const bad of ["../server/.env", `${run.project}/../../x.json`, "/etc/passwd", ["a"], undefined]) {
+    assert.equal(resolveDataFile(bad), null);
+  }
 });

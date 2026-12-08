@@ -15,7 +15,7 @@ const WORDS: Record<string, () => string> = {
   ip: () => faker.internet.ipv4(),
 };
 
-export const TEMPLATE_HELP = `${Object.keys(WORDS).map((w) => `{${w}}`).join(" ")} {digits:N} {letters:N} (A-Z) {seq} (6-digit row number). Add :lower to a word for lowercase a-z0-9, e.g. {first_name:lower}`;
+export const TEMPLATE_HELP = `${Object.keys(WORDS).map((w) => `{${w}}`).join(" ")} {digits:N} {letters:N} (A-Z) {seq} (6-digit row number). {street} already has a house number. Add :lower to a word for lowercase a-z0-9, e.g. {first_name:lower}`;
 
 const PLACEHOLDER = /\{([a-z_]+)(?::([a-z0-9]+))?\}/g;
 

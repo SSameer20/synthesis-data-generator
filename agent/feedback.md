@@ -43,3 +43,10 @@
 - **Harmless schema mistakes are fixed in code**, not by another LLM call.
 - Token use is logged per call.
 - **Measured on `gpt-6-luna`:** small SaaS set (about 770 rows) 42k -> 2.9k tokens. Shop with 73k rows: 4.5k tokens, 3 calls, 20 s, no orphan FKs.
+
+## Dashboard
+- **Next forwards `/api/*` to the server**, so no CORS.
+- **CSV is parsed and paged on the server** (50 rows), so big files stay fast in the browser.
+- **File paths must match the exact layout the pipeline writes**, which blocks path traversal.
+- **Plain CSS, no UI library.** Follows system light/dark mode.
+- **Runs report their step** (check, design, generate) for progress display.

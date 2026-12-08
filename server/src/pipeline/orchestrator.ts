@@ -10,6 +10,8 @@ const BATCH_ROWS = 1000;
 const MAX_TOTAL_ROWS = 100_000;
 const PARALLEL_GENERATORS = 5;
 
+export type Step = "guardrail" | "research" | "generate";
+
 export interface BatchResult {
   table: string;
   written: number;
@@ -39,18 +41,23 @@ export function planBatches(dataset: Dataset, project: string, version: string):
 }
 
 /** guardrail -> research -> plan -> generators in parallel, one per batch */
-function buildGraph(ask: AskLlm) {
+function buildGraph(ask: AskLlm, onStep: (step: Step) => void) {
   const cache: RunCache = { pools: new Map(), used: new Map() };
 
   return new StateGraph(State)
-    .addNode("guardrail", async ({ prompt }) => ({ prompt: await guardrail(ask, prompt) }))
+    .addNode("guardrail", async ({ prompt }) => {
+      onStep("guardrail");
+      return { prompt: await guardrail(ask, prompt) };
+    })
     .addNode("research", async ({ prompt, project }) => {
+      onStep("research");
       const dataset = await research(ask, prompt, project ? await readSchema(project) : undefined);
       const total = dataset.tables.reduce((sum, t) => sum + t.rows, 0);
       if (total > MAX_TOTAL_ROWS) throw new RejectedError(`Request needs ${total} rows; the limit is ${MAX_TOTAL_ROWS}.`);
       return { dataset };
     })
     .addNode("plan", async ({ dataset, project }) => {
+      onStep("generate");
       const created = await createVersion(dataset, project);
       return { ...created, batches: planBatches(dataset, created.project, created.version) };
     })
@@ -74,8 +81,12 @@ function buildGraph(ask: AskLlm) {
     .compile();
 }
 
-export async function runPipeline(input: { prompt: string; project?: string }, ask: AskLlm = askOpenAi) {
-  const state = await buildGraph(ask).invoke(input, { maxConcurrency: PARALLEL_GENERATORS });
+export async function runPipeline(
+  input: { prompt: string; project?: string },
+  ask: AskLlm = askOpenAi,
+  onStep: (step: Step) => void = () => {},
+) {
+  const state = await buildGraph(ask, onStep).invoke(input, { maxConcurrency: PARALLEL_GENERATORS });
   return {
     project: state.project!,
     version: state.version,
