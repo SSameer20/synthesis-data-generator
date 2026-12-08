@@ -1,11 +1,15 @@
+import type { Intake } from "./intake.js";
 import type { AskLlm } from "./llm.js";
+import type { Log } from "./log.js";
+import { applyRequiredColumns } from "./required.js";
 import { datasetSchema, findSchemaProblems, normalizeDataset, type Dataset } from "./schema.js";
 import { TEMPLATE_HELP } from "./template.js";
 
 const ATTEMPTS = 4;
 
 const SYSTEM = `You are a data architect. Turn the request into a relational schema for synthetic data. Code fills most cells from your constraints.
-- snake_case names. Descriptions: at most 8 words. Only useful columns.
+- snake_case names, except names the user gave: copy those exactly. Descriptions: at most 8 words.
+- If the user listed columns for a table, use all of them and add only missing keys. Otherwise choose useful columns.
 - Each table has one primary key (integer, uuid or string). No composite keys.
 - Foreign key: "references" = parent table, same type as its key. One-to-one = unique foreign key. Many-to-many = junction table with its own id.
 - Keys, uuids, booleans: leave all constraints null.
@@ -17,7 +21,13 @@ const SYSTEM = `You are a data architect. Turn the request into a relational sch
 - Rows: the requested count is for the main table unless given per table; choose sensible counts for others. Default 100.`;
 
 /** Creates the dataset schema, or updates `current` when making a new version. */
-export async function research(ask: AskLlm, request: string, current?: Dataset): Promise<Dataset> {
+export async function research(ask: AskLlm, log: Log, intake: Intake, userWords: string, current?: Dataset): Promise<Dataset> {
+  const listed = intake.tables.filter((t) => t.columns.length > 0);
+  const request = [
+    intake.request,
+    `User's own words:\n${userWords}`,
+    listed.length > 0 && `Required columns:\n${listed.map((t) => `${t.name}: ${t.columns.map((c) => c.name).join(", ")}`).join("\n")}`,
+  ].filter(Boolean).join("\n\n");
   const base = current
     ? `Current schema:\n${JSON.stringify(current)}\n\nReturn the full schema with this change applied, keeping everything else:\n${request}`
     : `Request:\n${request}`;
@@ -26,8 +36,9 @@ export async function research(ask: AskLlm, request: string, current?: Dataset):
   for (let attempt = 1; attempt <= ATTEMPTS; attempt++) {
     try {
       const dataset = normalizeDataset(await ask(datasetSchema, SYSTEM, base + feedback));
-      const problems = findSchemaProblems(dataset);
+      const problems = [...applyRequiredColumns(dataset, intake, current), ...findSchemaProblems(dataset)];
       if (problems.length === 0) return dataset;
+      log("research", "Schema sent back for fixes", { attempt, problems });
       feedback = `\n\nYour previous schema:\n${JSON.stringify(dataset)}\n\nFix these problems:\n${problems.join("\n")}`;
     } catch (error) {
       feedback = `\n\nYour previous reply was invalid: ${String(error).slice(0, 1000)}`;

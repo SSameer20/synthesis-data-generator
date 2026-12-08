@@ -35,6 +35,14 @@ export interface Schema {
   }[];
 }
 
+export interface LogEntry {
+  time: string;
+  runId: string;
+  agent: string;
+  event: string;
+  data: Record<string, unknown>;
+}
+
 export interface RunResult {
   project: string;
   version: string;
@@ -43,7 +51,8 @@ export interface RunResult {
 }
 
 export type Run =
-  | { status: "running"; step: "guardrail" | "research" | "generate" }
+  | { status: "running"; step: "guardrail" | "intake" | "research" | "generate" }
+  | { status: "needs_input"; question: string }
   | { status: "done" | "partial"; result: RunResult }
   | { status: "rejected" | "failed"; error: string };
 
@@ -69,8 +78,21 @@ export const getSchema = (path: string, signal: AbortSignal) => request<Schema>(
 export const getRun = (id: string) => request<Run>(`/api/runs/${id}`);
 
 export const startRun = (prompt: string, project?: string) =>
-  request<{ runId: string }>("/api/runs", {
+  request<{ runId: string; project: string }>("/api/runs", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ prompt, project }),
+  });
+
+export async function getLogs(path: string, signal: AbortSignal): Promise<LogEntry[]> {
+  const res = await fetch(rawFileUrl(path), { signal, cache: "no-store" });
+  if (!res.ok) throw new Error("Cannot load the log.");
+  return (await res.text()).split("\n").filter(Boolean).map((line) => JSON.parse(line));
+}
+
+export const renameProject = (project: string, name: string) =>
+  request<{ name: string }>(`/api/projects/${encodeURIComponent(project)}`, {
+    method: "PATCH",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ name }),
   });

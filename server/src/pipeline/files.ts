@@ -10,7 +10,7 @@ export interface FileNode {
 }
 
 // The only files the pipeline writes. Being this strict also blocks path traversal.
-const DATA_FILE = /^project-[a-z0-9-]{1,64}\/(v\d+\/)?[a-z][a-z0-9_]*\.(csv|json)$/;
+const DATA_FILE = /^[A-Za-z0-9][A-Za-z0-9 _-]{0,63}\/(v\d+\/)?[A-Za-z][A-Za-z0-9_]*\.(csv|json|jsonl)$/;
 
 /** Absolute path of a data file, or null when the path is not one. */
 export function resolveDataFile(file: unknown): string | null {

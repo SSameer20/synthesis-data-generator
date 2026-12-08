@@ -41,6 +41,10 @@ button:disabled { cursor: default; opacity: 0.45; }
 .tree ul ul { margin-left: 15px; padding-left: 5px; border-left: 1px solid var(--line); }
 .tree-item { display: flex; align-items: center; gap: 6px; width: 100%; padding: 4px 8px; border-radius: 6px; text-align: left; }
 .tree-item:focus-visible { outline-offset: -2px; }
+.tree-row { position: relative; }
+.rename { position: absolute; top: 4px; right: 8px; padding-left: 8px; background: var(--hover); font-size: 13px; opacity: 0; }
+.tree-row:hover .rename, .tree-row:focus-within .rename { opacity: 1; }
+@media (hover: none) { .rename { opacity: 1; background: var(--side); } }
 .tree-item span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tree-item.file { padding-left: 30px; }
 .tree-item svg { flex: none; width: 16px; height: 16px; fill: none; stroke: var(--muted); stroke-width: 1.25; stroke-linejoin: round; stroke-linecap: round; }
@@ -95,6 +99,23 @@ tbody tr:hover td { background: var(--side); }
 .pager { display: flex; align-items: center; gap: 8px; padding-top: 12px; }
 .pager span { margin-right: auto; font-variant-numeric: tabular-nums; }
 
+.log { margin-top: 12px; }
+.log h2 { padding: 18px 0 6px; }
+.log details { border-top: 1px solid var(--line); }
+.log summary { display: grid; grid-template-columns: 90px 100px minmax(0, 1fr) auto; gap: 12px; padding: 7px 8px; cursor: pointer; font-variant-numeric: tabular-nums; }
+.log summary:hover { background: var(--side); }
+.log dl { margin: 0; padding: 4px 8px 14px; font-size: 13px; }
+.log dl div { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 12px; padding: 3px 0; }
+.log dt { color: var(--muted); }
+.log dd { margin: 0; max-height: 260px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+dialog { width: min(400px, calc(100vw - 32px)); padding: 20px; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 10px; }
+dialog::backdrop { background: rgb(0 0 0 / 0.35); }
+dialog input, .clarification input { display: block; width: 100%; margin-top: 12px; }
+dialog p { min-height: 21px; margin-top: 6px; font-size: 13px; }
+.dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+.clarification { padding: 16px; border: 1px solid var(--line); border-radius: 8px; }
+
 .schema-table { margin-bottom: 28px; }
 .schema-table h2 { margin-bottom: 8px; }
 .schema { table-layout: fixed; min-width: 640px; }
@@ -107,4 +128,5 @@ tbody tr:hover td { background: var(--side); }
   .shell { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
   .sidebar { max-height: 40dvh; border-right: 0; border-bottom: 1px solid var(--line); }
   .main { padding: 20px 16px; }
+  .log summary { grid-template-columns: 80px 80px minmax(0, 1fr) auto; gap: 8px; }
 }

@@ -11,18 +11,21 @@ const EXAMPLES = [
 
 const STEPS = [
   { id: "guardrail", label: "Check request" },
+  { id: "intake", label: "Understand request" },
   { id: "research", label: "Design schema" },
   { id: "generate", label: "Generate data" },
 ] as const;
 
 interface Props {
   run: Run | null;
+  /** Project of the current run, under its latest name. */
+  runProject: string | null;
   projects: string[];
   onGenerate: (prompt: string, project?: string) => void;
   onOpen: (path: string) => void;
 }
 
-export function GeneratePanel({ run, projects, onGenerate, onOpen }: Props) {
+export function GeneratePanel({ run, runProject, projects, onGenerate, onOpen }: Props) {
   const [prompt, setPrompt] = useState("");
   const [project, setProject] = useState("");
   const running = run?.status === "running";
@@ -66,12 +69,37 @@ export function GeneratePanel({ run, projects, onGenerate, onOpen }: Props) {
         </div>
       </form>
 
-      <div aria-live="polite">{run && <RunStatus run={run} onOpen={onOpen} />}</div>
+      <div aria-live="polite">{run?.status === "needs_input" && runProject ? (
+        <Clarification question={run.question} onAnswer={(answer) => onGenerate(answer, runProject)} />
+      ) : (
+        run && <RunStatus run={run} project={runProject ?? ""} onOpen={onOpen} />
+      )}</div>
     </section>
   );
 }
 
-function RunStatus({ run, onOpen }: { run: Run; onOpen: Props["onOpen"] }) {
+function Clarification({ question, onAnswer }: { question: string; onAnswer: (answer: string) => void }) {
+  const [answer, setAnswer] = useState("");
+  return (
+    <form
+      className="clarification"
+      onSubmit={(e) => {
+        e.preventDefault();
+        onAnswer(answer);
+      }}
+    >
+      <h2><label htmlFor="answer">{question}</label></h2>
+      <input id="answer" autoFocus maxLength={10_000} value={answer} onChange={(e) => setAnswer(e.target.value)} />
+      <div className="dialog-actions">
+        <button type="button" className="button" onClick={() => onAnswer("Decide for me and use sensible defaults.")}>Decide for me</button>
+        <button className="button primary" disabled={!answer.trim()}>Answer</button>
+      </div>
+    </form>
+  );
+}
+
+function RunStatus({ run, project, onOpen }: { run: Run; project: string; onOpen: Props["onOpen"] }) {
+  if (run.status === "needs_input") return null;
   if (run.status === "running") {
     const current = STEPS.findIndex((s) => s.id === run.step);
     return (
@@ -87,7 +115,7 @@ function RunStatus({ run, onOpen }: { run: Run; onOpen: Props["onOpen"] }) {
   }
   if ("error" in run) return <p className="notice error">{run.error}</p>;
 
-  const { project, version, tables, errors } = run.result;
+  const { version, tables, errors } = run.result;
   return (
     <div className="result">
       <h2>{project} <span className="muted">{version}</span></h2>

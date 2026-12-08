@@ -48,7 +48,8 @@ export async function generateBatch(ask: AskLlm, batch: Batch, cache: RunCache):
   const rows = Array.from({ length: batch.count }, (_, i) => {
     const index = batch.start + i;
     // Use every pool row once before repeating.
-    const row: Row = texts.length ? { ...texts[index % texts.length] } : {};
+    // No prototype, so a column named "constructor" starts out empty.
+    const row: Row = Object.assign(Object.create(null), texts[index % texts.length]);
     const words = new Map<string, string>();
     for (const c of table.columns) {
       row[c.name] ??= createValue(dataset, batch, c, index, row, words);

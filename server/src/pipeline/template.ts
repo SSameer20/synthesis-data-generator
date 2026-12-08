@@ -4,6 +4,7 @@ import { faker } from "@faker-js/faker";
 /** Placeholders the research agent may use. `{name:lower}` gives a lowercase a-z0-9 form. */
 const WORDS: Record<string, () => string> = {
   first_name: () => faker.person.firstName(),
+  middle_name: () => faker.person.middleName(),
   last_name: () => faker.person.lastName(),
   job_title: () => faker.person.jobTitle(),
   company: () => faker.company.name(),

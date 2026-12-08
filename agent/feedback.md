@@ -50,3 +50,13 @@
 - **File paths must match the exact layout the pipeline writes**, which blocks path traversal.
 - **Plain CSS, no UI library.** Follows system light/dark mode.
 - **Runs report their step** (check, design, generate) for progress display.
+
+# Task 2: decision log
+
+- **Project folder is created when a run starts**, so questions, failures and blocked requests are logged too.
+- **Rewrite, column list and clarification share one LLM call** (intake) to save tokens.
+- **Code checks the user's columns**, the prompt alone is not trusted. Names keep their case; spaces and symbols become `_`.
+- **Clarification state is a file, not a LangGraph `interrupt()`.** Its in-memory checkpoint would be lost on restart.
+- **Conversation is compacted only after data is created.** By then all columns are in `schema.json`, so none can be lost.
+- **Names are unique ignoring case**, as macOS folders are. Rename is blocked while a project is generating.
+- **Live test:** vague request led to a question and then data; 16 misspelled or odd column names all kept; v2 dropped only the column asked for.

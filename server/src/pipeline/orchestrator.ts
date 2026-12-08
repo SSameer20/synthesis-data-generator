@@ -1,16 +1,19 @@
 import { Annotation, END, Send, START, StateGraph } from "@langchain/langgraph";
+import { compact, readConversation, saveConversation, type Conversation } from "./conversation.js";
 import { generateBatch, type Batch, type RunCache } from "./generator.js";
 import { guardrail, RejectedError } from "./guardrail.js";
+import { intake, type Intake } from "./intake.js";
 import { askOpenAi, type AskLlm } from "./llm.js";
+import { createLog, withLog, type Log } from "./log.js";
 import { research } from "./research.js";
 import type { Dataset } from "./schema.js";
-import { createVersion, readSchema } from "./storage.js";
+import { createVersion, readLatestSchema } from "./storage.js";
 
 const BATCH_ROWS = 1000;
 const MAX_TOTAL_ROWS = 100_000;
 const PARALLEL_GENERATORS = 5;
 
-export type Step = "guardrail" | "research" | "generate";
+export type Step = "guardrail" | "intake" | "research" | "generate";
 
 export interface BatchResult {
   table: string;
@@ -18,15 +21,23 @@ export interface BatchResult {
   error?: string;
 }
 
+export interface RunInput {
+  project: string;
+  prompt: string;
+  runId?: string;
+}
+
 const State = Annotation.Root({
+  /** The user's message; PII is removed by the guardrail. */
   prompt: Annotation<string>,
-  /** Set by the caller to add a version to an existing project. */
-  project: Annotation<string | undefined>,
+  intake: Annotation<Intake>,
   version: Annotation<string>,
   dataset: Annotation<Dataset>,
   batches: Annotation<Batch[]>,
   results: Annotation<BatchResult[]>({ reducer: (a, b) => a.concat(b), default: () => [] }),
 });
+
+const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 export function planBatches(dataset: Dataset, project: string, version: string): Batch[] {
   return dataset.tables.flatMap((table) =>
@@ -40,61 +51,161 @@ export function planBatches(dataset: Dataset, project: string, version: string):
   );
 }
 
-/** guardrail -> research -> plan -> generators in parallel, one per batch */
-function buildGraph(ask: AskLlm, onStep: (step: Step) => void) {
+interface Context {
+  project: string;
+  ask: AskLlm;
+  log: Log;
+  conversation: Conversation;
+  current?: Dataset;
+  onStep: (step: Step) => void;
+  /** Called once the message passed the guardrail. */
+  onAccepted: (prompt: string) => void;
+}
+
+/** guardrail -> intake -> (question: stop) or research -> plan -> generators in parallel, one per batch */
+function buildGraph({ project, ask, log, conversation, current, onStep, onAccepted }: Context) {
   const cache: RunCache = { pools: new Map(), used: new Map() };
 
   return new StateGraph(State)
-    .addNode("guardrail", async ({ prompt }) => {
+    .addNode("guardrail", async (state) => {
       onStep("guardrail");
-      return { prompt: await guardrail(ask, prompt) };
+      const lastReply = conversation.openRequests.at(-1) ?? conversation.messages.at(-1)?.text;
+      const prompt = await guardrail(withLog(ask, log, "guardrail"), state.prompt, lastReply);
+      onAccepted(prompt);
+      return { prompt };
     })
-    .addNode("research", async ({ prompt, project }) => {
+    .addNode("understand", async ({ prompt }) => {
+      onStep("intake");
+      const result = await intake(withLog(ask, log, "intake"), conversation, [...conversation.openRequests, prompt], current);
+      log("intake", result.question ? "Clarification needed" : "Request rewritten", { ...result });
+      return { intake: result };
+    })
+    .addNode("research", async ({ prompt, intake }) => {
       onStep("research");
-      const dataset = await research(ask, prompt, project ? await readSchema(project) : undefined);
+      const userWords = [...conversation.openRequests, prompt].join("\n");
+      const dataset = await research(withLog(ask, log, "research"), log, intake, userWords, current);
       const total = dataset.tables.reduce((sum, t) => sum + t.rows, 0);
       if (total > MAX_TOTAL_ROWS) throw new RejectedError(`Request needs ${total} rows; the limit is ${MAX_TOTAL_ROWS}.`);
       return { dataset };
     })
-    .addNode("plan", async ({ dataset, project }) => {
+    .addNode("plan", async ({ dataset }) => {
       onStep("generate");
-      const created = await createVersion(dataset, project);
-      return { ...created, batches: planBatches(dataset, created.project, created.version) };
+      const version = await createVersion(dataset, project);
+      const batches = planBatches(dataset, project, version);
+      log("planner", "Version created", {
+        version,
+        batches: batches.length,
+        rows: Object.fromEntries(dataset.tables.map((t) => [t.name, t.rows])),
+      });
+      return { version, batches };
     })
     .addNode("generator", async (input) => {
       const batch = input as unknown as Batch; // Send passes a Batch instead of the graph state
       const result: BatchResult = { table: batch.table, written: 0 };
+      const details = { file: `${batch.version}/${batch.table}.csv`, firstRow: batch.start + 1, rows: batch.count };
       try {
-        await generateBatch(ask, batch, cache);
+        await generateBatch(withLog(ask, log, "generator"), batch, cache);
         result.written = batch.count;
+        log("generator", "Rows written", details);
       } catch (error) {
         // Record the failure so the other batches can still finish.
-        result.error = error instanceof Error ? error.message : String(error);
+        result.error = errorText(error);
+        log("generator", "Batch failed", { ...details, error: result.error });
       }
       return { results: [result] };
     })
     .addEdge(START, "guardrail")
-    .addEdge("guardrail", "research")
+    .addEdge("guardrail", "understand")
+    .addConditionalEdges("understand", ({ intake }) => (intake.question ? END : "research"), ["research", END])
     .addEdge("research", "plan")
     .addConditionalEdges("plan", ({ batches }) => batches.map((b) => new Send("generator", b)), ["generator"])
     .addEdge("generator", END)
     .compile();
 }
 
+export interface RunResult {
+  project: string;
+  version: string;
+  tables: { name: string; requestedRows: number; writtenRows: number }[];
+  errors: string[];
+}
+
+/**
+ * Handles one user message. Returns a question when more input is needed; the user's
+ * answer is then simply the next message, because the conversation is stored on disk.
+ */
 export async function runPipeline(
-  input: { prompt: string; project?: string },
+  { project, prompt, runId = "" }: RunInput,
   ask: AskLlm = askOpenAi,
   onStep: (step: Step) => void = () => {},
-) {
-  const state = await buildGraph(ask, onStep).invoke(input, { maxConcurrency: PARALLEL_GENERATORS });
-  return {
-    project: state.project!,
-    version: state.version,
-    tables: state.dataset.tables.map((t) => ({
-      name: t.name,
-      requestedRows: t.rows,
-      writtenRows: state.results.filter((r) => r.table === t.name).reduce((sum, r) => sum + r.written, 0),
-    })),
-    errors: state.results.flatMap((r) => (r.error ? [r.error] : [])),
-  };
+): Promise<{ question: string } | { result: RunResult }> {
+  const log = createLog(project, runId);
+  log("orchestrator", "Run started");
+  let conversation: Conversation | undefined;
+  let accepted: string | undefined;
+
+  try {
+    conversation = await readConversation(project);
+    const graph = buildGraph({
+      project, ask, log, conversation, onStep,
+      current: await readLatestSchema(project),
+      onAccepted: (safePrompt) => (accepted = safePrompt),
+    });
+    const state = await graph.invoke({ prompt }, { maxConcurrency: PARALLEL_GENERATORS });
+
+    const { question } = state.intake;
+    if (question) {
+      await saveConversation(project, {
+        ...conversation,
+        openRequests: [...conversation.openRequests, state.prompt, `(question asked: ${question})`],
+        questionsAsked: conversation.questionsAsked + 1,
+      });
+      log("orchestrator", "Waiting for user", { question });
+      return { question };
+    }
+
+    const result: RunResult = {
+      project,
+      version: state.version,
+      tables: state.dataset.tables.map((t) => ({
+        name: t.name,
+        requestedRows: t.rows,
+        writtenRows: state.results.filter((r) => r.table === t.name).reduce((sum, r) => sum + r.written, 0),
+      })),
+      errors: state.results.flatMap((r) => (r.error ? [r.error] : [])),
+    };
+    const summary = `Created ${result.version}: ${result.tables.map((t) => `${t.name} ${t.writtenRows} rows`).join(", ")}`;
+    const updated: Conversation = {
+      ...conversation,
+      messages: [
+        ...conversation.messages,
+        { role: "user", text: [...conversation.openRequests, state.prompt].join("\n") },
+        { role: "assistant", text: summary },
+      ],
+      openRequests: [],
+      questionsAsked: 0,
+    };
+    await saveConversation(project, updated);
+    try {
+      const compacted = await compact(withLog(ask, log, "memory"), updated);
+      if (compacted !== updated) {
+        await saveConversation(project, compacted);
+        log("memory", "Conversation compacted", { summary: compacted.summary });
+      }
+    } catch (error) {
+      log("memory", "Compaction failed", { error: errorText(error) }); // the data is fine; try again next run
+    }
+    log("orchestrator", "Run finished", { ...result });
+    return { result };
+  } catch (error) {
+    log("orchestrator", error instanceof RejectedError ? "Run rejected" : "Run failed", { error: errorText(error) });
+    // Keep an accepted request open, so the user can follow up with "use fewer rows".
+    if (conversation && accepted !== undefined) {
+      await saveConversation(project, {
+        ...conversation,
+        openRequests: [...conversation.openRequests, accepted, `(not created: ${errorText(error).slice(0, 200)})`],
+      });
+    }
+    throw error;
+  }
 }

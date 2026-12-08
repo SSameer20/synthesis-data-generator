@@ -4,6 +4,8 @@ import { useCallback, useEffect, useState } from "react";
 import { getFiles, getRun, startRun, type FileNode, type Run } from "@/lib/api";
 import { FileTree } from "./file-tree";
 import { GeneratePanel } from "./generate-panel";
+import { LogPreview } from "./log-preview";
+import { RenameDialog } from "./rename-dialog";
 import { SchemaPreview } from "./schema-preview";
 import { TablePreview } from "./table-preview";
 
@@ -17,6 +19,9 @@ export function Dashboard() {
   const [selected, setSelected] = useState<string | null>(null);
   // Kept here, not in the panel, so a run survives browsing files.
   const [run, setRun] = useState<Run | null>(null);
+
+  const [runProject, setRunProject] = useState<string | null>(null);
+  const [renaming, setRenaming] = useState<string | null>(null);
 
   const refreshFiles = useCallback(async () => {
     try {
@@ -34,7 +39,9 @@ export function Dashboard() {
   async function generate(prompt: string, project?: string) {
     setRun({ status: "running", step: "guardrail" });
     try {
-      const { runId } = await startRun(prompt, project);
+      const { runId, project: target } = await startRun(prompt, project);
+      setRunProject(target);
+      void refreshFiles(); // a new project folder exists from the start
       let current = await getRun(runId);
       while (current.status === "running") {
         setRun(current);
@@ -46,6 +53,13 @@ export function Dashboard() {
     } catch (error) {
       setRun({ status: "failed", error: errorMessage(error) });
     }
+  }
+
+  function handleRenamed(from: string, to: string) {
+    setRenaming(null);
+    if (selected?.startsWith(`${from}/`)) setSelected(to + selected.slice(from.length));
+    if (runProject === from) setRunProject(to);
+    void refreshFiles();
   }
 
   return (
@@ -67,7 +81,7 @@ export function Dashboard() {
           ) : files?.length === 0 ? (
             <p className="hint">No datasets yet.</p>
           ) : (
-            <FileTree nodes={files ?? []} selected={selected} onSelect={setSelected} />
+            <FileTree nodes={files ?? []} selected={selected} onSelect={setSelected} onRename={setRenaming} />
           )}
         </nav>
       </aside>
@@ -77,6 +91,7 @@ export function Dashboard() {
         <div hidden={selected !== null}>
           <GeneratePanel
             run={run}
+            runProject={runProject}
             projects={files?.map((f) => f.name) ?? []}
             onGenerate={generate}
             onOpen={setSelected}
@@ -84,7 +99,16 @@ export function Dashboard() {
         </div>
         {selected?.endsWith(".csv") && <TablePreview key={selected} path={selected} />}
         {selected?.endsWith(".json") && <SchemaPreview key={selected} path={selected} />}
+        {selected?.endsWith(".jsonl") && <LogPreview key={selected} path={selected} />}
       </main>
+      {renaming && (
+        <RenameDialog
+          project={renaming}
+          projects={files?.map((f) => f.name) ?? []}
+          onRenamed={(name) => handleRenamed(renaming, name)}
+          onClose={() => setRenaming(null)}
+        />
+      )}
     </div>
   );
 }

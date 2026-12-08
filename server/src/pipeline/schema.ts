@@ -2,8 +2,8 @@ import * as z from "zod";
 import { matchesPattern } from "./pattern.js";
 import { findTemplateProblem, renderTemplate } from "./template.js";
 
-// Names become file names and CSV headers, so keep them strictly snake_case.
-const name = z.string().regex(/^[a-z][a-z0-9_]{0,62}$/);
+// Names become file names and CSV headers. Upper case is allowed to keep names the user gave.
+const name = z.string().regex(/^[A-Za-z][A-Za-z0-9_]{0,62}$/);
 
 // Nullable, not optional: the model must decide on each constraint instead of skipping it.
 const columnSchema = z.object({
@@ -83,7 +83,8 @@ export function normalizeDataset(dataset: Dataset): Dataset {
 export function findSchemaProblems(dataset: Dataset): string[] {
   const problems: string[] = [];
   const tables = new Map(dataset.tables.map((t) => [t.name, t]));
-  if (tables.size !== dataset.tables.length) problems.push("Table names must be unique.");
+  // Ignore case: User.csv and user.csv are the same file on macOS and Windows.
+  if (new Set(dataset.tables.map((t) => t.name.toLowerCase())).size !== dataset.tables.length) problems.push("Table names must be unique.");
 
   for (const table of dataset.tables) {
     if (new Set(table.columns.map((c) => c.name)).size !== table.columns.length) {

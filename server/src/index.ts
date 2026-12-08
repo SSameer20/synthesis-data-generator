@@ -3,8 +3,8 @@ import express from "express";
 import { Agent } from "./agent/agent.js";
 import { openai_agent } from "./agent/openai.js";
 import { listFiles, readCsvPage, resolveDataFile } from "./pipeline/files.js";
-import { getRun, startRun } from "./pipeline/runs.js";
-import { projectExists } from "./pipeline/storage.js";
+import { getRun, isBusy, startRun } from "./pipeline/runs.js";
+import { createProject, isProjectName, projectExists, renameProject } from "./pipeline/storage.js";
 
 const app = express();
 const agent = new Agent(openai_agent);
@@ -22,18 +22,46 @@ app.get("/api/model", async (_req, res) => {
   res.json({ status: "ok", result });
 });
 
-// Start a dataset run. Pass `project` to create the next version of an existing one.
+// Handle one user message. Without `project` a new one is created; with it, the message
+// answers the pending question or asks for the next version.
 app.post("/api/runs", async (req, res) => {
   const { prompt, project } = req.body ?? {};
   if (typeof prompt !== "string" || !prompt.trim() || prompt.length > 10_000) {
     res.status(400).json({ error: "prompt must be a string of 1 to 10000 characters" });
     return;
   }
-  if (project !== undefined && (typeof project !== "string" || !(await projectExists(project)))) {
+  if (project !== undefined && !(await projectExists(project))) {
     res.status(404).json({ error: "project not found" });
     return;
   }
-  res.status(202).json({ runId: startRun({ prompt, project }) });
+  if (project !== undefined && isBusy(project)) {
+    res.status(409).json({ error: "This project is already generating data. Wait for it to finish." });
+    return;
+  }
+  const target = project ?? (await createProject());
+  res.status(202).json({ runId: startRun(target, prompt), project: target });
+});
+
+app.patch("/api/projects/:name", async (req, res) => {
+  const from = req.params.name;
+  const to = typeof req.body?.name === "string" ? req.body.name.trim() : "";
+  if (!isProjectName(to)) {
+    res.status(400).json({ error: "Use 1 to 64 letters, numbers, spaces, hyphens or underscores, starting with a letter or number." });
+    return;
+  }
+  if (!(await projectExists(from))) {
+    res.status(404).json({ error: "project not found" });
+    return;
+  }
+  if (isBusy(from)) {
+    res.status(409).json({ error: "This project is generating data. Rename it when that finishes." });
+    return;
+  }
+  if (!(await renameProject(from, to))) {
+    res.status(409).json({ error: "A project with this name already exists." });
+    return;
+  }
+  res.json({ name: to });
 });
 
 app.get("/api/runs/:id", (req, res) => {
