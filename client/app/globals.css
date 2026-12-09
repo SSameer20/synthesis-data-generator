@@ -261,3 +261,37 @@ dialog p { min-height: 21px; margin-top: 6px; font-size: 13px; }
 .diagram summary { color: var(--muted); cursor: pointer; }
 .diagram details[open] { flex-basis: 100%; min-width: 0; }
 .diagram pre { max-height: 280px; margin: 8px 0 0; padding: 12px; overflow: auto; border-radius: 8px; background: var(--side); font-size: 12px; }
+
+/* Export */
+.export-dialog { width: min(520px, calc(100vw - 32px)); }
+.export-dialog h2 { display: flex; align-items: center; gap: 8px; }
+.export-dialog h2 .icon, .export-head .icon { width: 18px; height: 18px; vertical-align: -3px; }
+.export-dialog form { display: grid; gap: 8px; margin-top: 14px; }
+.export-dialog form > label:not(.check) { font-weight: 500; font-size: 14px; }
+.export-dialog input:not([type]), .export-dialog select { width: 100%; margin: 0; font-family: ui-monospace, monospace; font-size: 13px; }
+.export-dialog .check { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+.export-dialog .check input, .export-dialog .segmented input { display: inline; width: auto; margin: 0; }
+.export-dialog .hint { min-height: 0; margin: 0; }
+.export-dialog p.hint { margin-top: 8px; }
+.segmented { display: flex; gap: 4px; padding: 4px; border: 1px solid var(--line); border-radius: 10px; background: var(--side); }
+.segmented label { display: flex; flex: 1; align-items: center; justify-content: center; gap: 6px; padding: 6px 8px; border-radius: 7px; font-size: 13px; cursor: pointer; }
+.segmented label:has(input:checked) { background: var(--bg); box-shadow: 0 1px 3px rgb(40 30 70 / 0.12); color: var(--accent); }
+.segmented input { position: absolute; opacity: 0; pointer-events: none; }
+.target-card { display: flex; align-items: center; gap: 10px; margin-top: 14px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--side); }
+.target-card code { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.spinner.inline { display: inline-block; vertical-align: middle; }
+.export { max-width: 960px; margin: 0 auto; overflow: auto; }
+.export-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 16px; }
+.export-head h1 { margin: 0 0 6px; font-size: 24px; font-weight: 500; }
+.export-head code { font-size: 13px; }
+.progress { height: 6px; margin: 16px 0; overflow: hidden; border-radius: 999px; background: var(--line); }
+.progress span { display: block; height: 100%; border-radius: inherit; background: var(--accent); transition: width 0.3s; }
+.export-tables { width: 100%; margin: 8px 0 20px; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
+.export-tables th { padding: 8px 10px; border-bottom: 1px solid var(--line); color: var(--muted); font-weight: 500; text-align: left; }
+.export-tables td { padding: 9px 10px; border-bottom: 1px solid var(--line); }
+.export-tables .num { text-align: right; }
+.export-tables a { color: var(--accent); }
+.export-issues { margin: 0 0 20px; padding: 12px 16px; border: 1px solid #f0d9a8; border-radius: 12px; background: #fdf7ea; font-size: 14px; }
+.export-issues h2 { margin: 0 0 6px; font-size: 14px; font-weight: 600; }
+.export-issues ul { margin: 0; padding-left: 18px; list-style: disc; }
+.export-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 16px; font-size: 13px; }

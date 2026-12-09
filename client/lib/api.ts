@@ -191,5 +191,60 @@ export const renameProject = (project: string, name: string) =>
 /** Deletes the project folder with all its versions. */
 export const deleteProject = (project: string) => request<null>(`/api/projects/${encodeURIComponent(project)}`, { method: "DELETE" });
 
+export type Dialect = "postgres" | "mysql";
+
+export interface Targets {
+  /** Saved connection strings, without passwords. */
+  connections: { id: string; label: string; dialect: Dialect; projects: string[] }[];
+  projects: Record<string, { connectionId: string; database: string; label: string; dialect?: Dialect }>;
+}
+
+export type TargetInput = { url: string; createDatabase: boolean } | { connectionId: string };
+
+export type ExportStatus = "running" | "done" | "partial" | "failed";
+
+export interface ExportTable {
+  name: string;
+  sourceRows: number;
+  validRows: number;
+  loadedRows: number;
+  targetRows?: number;
+  action?: "create" | "keep" | "empty" | "recreate";
+  status: "waiting" | "loading" | "loaded" | "checked" | "mismatch" | "failed";
+  issues: string[];
+}
+
+export interface ExportJob {
+  id: string;
+  project: string;
+  version: string;
+  target: { label: string; database: string; dialect: Dialect };
+  status: ExportStatus;
+  step?: string;
+  startedAt: string;
+  finishedAt?: string;
+  tables: ExportTable[];
+  issues: string[];
+  error?: string;
+  activity: Activity[];
+}
+
+export const getTargets = () => request<Targets>("/api/targets");
+
+export const setTarget = (project: string, input: TargetInput) =>
+  sendJson<{ label: string; database: string; dialect: Dialect }>("PUT", `/api/projects/${encodeURIComponent(project)}/target`, input);
+
+/** Without a version, exports the latest one. */
+export const startExport = (project: string, version?: string) =>
+  sendJson<ExportJob>("POST", `/api/projects/${encodeURIComponent(project)}/exports`, version ? { version } : {});
+
+export const getExport = (id: string) => request<ExportJob>(`/api/exports/${encodeURIComponent(id)}`);
+
+/** Same rule as the server: "SaaS-dataset" becomes "saas_dataset". */
+export function toDatabaseName(project: string): string {
+  const name = project.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 60);
+  return /^[a-z]/.test(name) ? name : `db_${name}`.slice(0, 60);
+}
+
 /** Page that shows a data file. */
 export const filePage = (path: string) => `/files/${path.split("/").map(encodeURIComponent).join("/")}`;

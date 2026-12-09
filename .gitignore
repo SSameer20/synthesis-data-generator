@@ -8,3 +8,4 @@ dist/
 data/
 
 api.config.json*
+targets.config.json*

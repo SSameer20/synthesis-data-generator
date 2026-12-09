@@ -41,6 +41,28 @@ data/                  (git-ignored, override with DATA_DIR)
       subscription.csv
 ```
 
+## ETL export (`server/src/etl/`)
+
+```
+export button -> ETL agent (tool loop) -> SQL agent: inspect_target -> plan_schema -> apply_schema
+              -> check_source -> queue_batches -> run_queue (4 workers) -> [retry_failed] -> quality_check
+              -> [load_missing -> quality_check] -> SQL agent: add_relationships -> finish
+```
+
+| File | Does |
+| --- | --- |
+| `targets.ts` | Saved connection strings (`server/targets.config.json`, git-ignored, passwords never sent to the browser) and each project's target database. Paste a string (use its database, or create one named after the project), or reuse a saved server: a new database named after the project (`SaaS-dataset` -> `saas_dataset`) |
+| `database.ts` | One `Db` interface over `pg` and `mysql2`. Dates come back as text |
+| `dialect.ts` | Type mapping (FK columns take the parent key's type; MySQL keys get `VARCHAR(255)`), `CREATE TABLE` with PK, NOT NULL, UNIQUE; FK statements; idempotent multi-row inserts (`ON CONFLICT DO NOTHING` / `INSERT IGNORE`); value normalising for comparisons |
+| `sql-agent.ts` | Inspect: tables, columns, row counts. Plan per table: `create` (missing), `keep` (same columns, empty), `empty` (same columns, has rows), `recreate` (other columns). Apply drops old FKs first. FKs are added after loading (so self references and load order do not matter); a FK with orphan rows is skipped and reported |
+| `source.ts` | Reads the version's CSVs in schema column order. `check_source` leaves out rows the target would refuse (repeated key, missing required value, wrong type), so one bad row never fails a batch; counts FK orphans |
+| `queue.ts` | Worker queue with tries and growing pauses. A failed job never stops the others |
+| `etl-agent.ts` | The tool loop. Code lists the tools allowed in the current state; the LLM picks when there is a choice (retry vs check, repair vs give up) and code runs the tool. `retry_failed` splits batches smaller each round, down to single rows. `quality_check` compares counts, keys missing in the target and a sample of values cell by cell; `load_missing` inserts missing rows and replaces different ones (at most 2 rounds) |
+| `exports.ts` | Export jobs (`data/exports.json`), progress per table, activity; every tool and LLM call goes to the project's `logs.jsonl` |
+
+- Project export loads the latest version folder; a version export loads that folder. The target ends up holding exactly that version.
+- One export per project at a time; a project that is generating or exporting cannot be renamed, deleted or exported.
+
 ## API
 
 - `POST /api/conversations` `{ text, project?, attachments? }`: new chat. `POST /api/conversations/:id/messages`: next message, also to answer a question.
@@ -49,10 +71,12 @@ data/                  (git-ignored, override with DATA_DIR)
 - `POST /api/attachments?name=`: file as body (max 5 MB), returns its text to send with a message.
 - `GET`, `PUT /api/settings`: provider and key. Keys are never returned.
 - `PATCH /api/projects/:name` `{ "name": "..." }`: rename. 409 if the name is taken or the project is busy.
+- `GET /api/targets`: saved connections and project targets, without passwords. `PUT /api/projects/:name/target` `{ url, createDatabase }` or `{ connectionId }`: test, create the database if asked, save. `DELETE` to remove.
+- `POST /api/projects/:name/exports` `{ version? }`: start the ETL agent (latest version without one). `GET /api/exports/:id`: poll until not `running` (`done`, `partial`, `failed`). `GET /api/projects/:name/exports`: history.
 - `GET /api/files`: data folder as a tree.
 - `GET /api/files/table?path=&page=&search=`: 50 parsed CSV rows.
 - `GET /api/files/raw?path=`: the file itself.
 
 ## Dashboard (`client/`)
 
-`/` new chat, `/<conversation-id>` chat, `/files/<path>` CSV, schema or log view, `/settings`. Sidebar: chats with status marks, data folder tree. Light theme only. No auth; demo only.
+`/` new chat, `/<conversation-id>` chat, `/files/<path>` CSV, schema or log view, `/exports/<id>` export progress, `/settings`. Export buttons on project rows (latest version) and version folders open the target dialog. Sidebar: chats with status marks, data folder tree. Light theme only. No auth; demo only.

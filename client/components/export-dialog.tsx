@@ -1,0 +1,154 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { useEffect, useRef, useState } from "react";
+import { errorMessage, getTargets, setTarget, startExport, toDatabaseName, type TargetInput, type Targets } from "@/lib/api";
+import { Icon } from "./icons";
+
+interface Props {
+  project: string;
+  /** A version folder such as "v2"; without one the latest version is exported. */
+  version?: string;
+  onClose: () => void;
+}
+
+const DIALECTS = { postgres: "PostgreSQL", mysql: "MySQL" };
+
+/** Picks the project's target database, then starts the ETL agent. */
+export function ExportDialog({ project, version, onClose }: Props) {
+  const router = useRouter();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [targets, setTargets] = useState<Targets | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [mode, setMode] = useState<"paste" | "reuse">("paste");
+  const [url, setUrl] = useState("");
+  const [createDatabase, setCreateDatabase] = useState(true);
+  const [connectionId, setConnectionId] = useState("");
+  const [working, setWorking] = useState<"saving" | "starting" | null>(null);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    dialog.current?.showModal();
+    getTargets()
+      .then((t) => {
+        setTargets(t);
+        setConnectionId(t.connections[0]?.id ?? "");
+        if (!t.projects[project]) setEditing(true);
+        if (!t.projects[project] && t.connections.length) setMode("reuse");
+      })
+      .catch((e) => setError(errorMessage(e)));
+  }, [project]);
+
+  const current = targets?.projects[project];
+  const database = toDatabaseName(project);
+  const what = version ? `${project} ${version}` : `the latest version of ${project}`;
+
+  async function save() {
+    setError("");
+    setWorking("saving");
+    try {
+      const input: TargetInput = mode === "paste" ? { url: url.trim(), createDatabase } : { connectionId };
+      await setTarget(project, input);
+      setTargets(await getTargets());
+      setEditing(false);
+      setUrl(""); // the password is not kept in the page
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setWorking(null);
+    }
+  }
+
+  async function start() {
+    setError("");
+    setWorking("starting");
+    try {
+      const job = await startExport(project, version);
+      onClose();
+      router.push(`/exports/${job.id}`);
+    } catch (e) {
+      setError(errorMessage(e));
+      setWorking(null);
+    }
+  }
+
+  return (
+    <dialog ref={dialog} className="export-dialog" onClose={onClose} aria-labelledby="export-title">
+      <h2 id="export-title"><Icon name="database" />Export {version ? `${project} / ${version}` : project}</h2>
+      <p className="confirm-message">The ETL agent creates the tables with keys and types, loads the rows in batches, retries failures and checks that the target matches the CSV files.</p>
+      {!targets && !error && <p className="muted"><span className="spinner inline" /> Loading targets</p>}
+
+      {targets && !editing && current && (
+        <div className="target-card">
+          <span className="badge violet">{current.dialect ? DIALECTS[current.dialect] : "Database"}</span>
+          <code>{current.label}</code>
+          <button type="button" className="text-button" onClick={() => setEditing(true)}>Change</button>
+        </div>
+      )}
+
+      {targets && editing && (
+        <form
+          id="target-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void save();
+          }}
+        >
+          {targets.connections.length > 0 && (
+            <div className="segmented" role="radiogroup" aria-label="Target">
+              <label><input type="radio" name="mode" checked={mode === "reuse"} onChange={() => setMode("reuse")} />Reuse a saved connection</label>
+              <label><input type="radio" name="mode" checked={mode === "paste"} onChange={() => setMode("paste")} />Paste a connection string</label>
+            </div>
+          )}
+          {mode === "paste" ? (
+            <>
+              <label htmlFor="connection-url">Connection string</label>
+              <input
+                id="connection-url"
+                autoFocus
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="postgresql://user:password@host:5432/database"
+                value={url}
+                onChange={(e) => setUrl(e.target.value)}
+              />
+              <label className="check">
+                <input type="checkbox" checked={createDatabase} onChange={(e) => setCreateDatabase(e.target.checked)} />
+                Create a new database <code>{database}</code> on this server
+              </label>
+              <p className="hint">PostgreSQL or MySQL. Saved on the server for this project; the password is never shown again.</p>
+            </>
+          ) : (
+            <>
+              <label htmlFor="connection-id">Server</label>
+              <select id="connection-id" value={connectionId} onChange={(e) => setConnectionId(e.target.value)}>
+                {targets.connections.map((c) => (
+                  <option key={c.id} value={c.id}>{c.label}{c.projects.length ? ` (used by ${c.projects.join(", ")})` : ""}</option>
+                ))}
+              </select>
+              <p className="hint">Creates the database <code>{database}</code> on that server for this project.</p>
+            </>
+          )}
+        </form>
+      )}
+
+      {targets && !editing && current && <p className="hint">Exports {what}. Tables with the same names in <code>{current.database}</code> are emptied or replaced.</p>}
+      <p className="error-text" role="status">{error}</p>
+      <div className="dialog-actions">
+        <button type="button" className="button" onClick={onClose}>Cancel</button>
+        {editing ? (
+          <>
+            {current && <button type="button" className="button" onClick={() => setEditing(false)}>Keep current</button>}
+            <button form="target-form" className="button primary" disabled={working !== null || (mode === "paste" ? !url.trim() : !connectionId)}>
+              {working === "saving" ? "Connecting…" : "Save target"}
+            </button>
+          </>
+        ) : (
+          <button type="button" className="button primary" disabled={working !== null || !current} onClick={() => void start()}>
+            {working === "starting" ? "Starting…" : "Start export"}
+          </button>
+        )}
+      </div>
+    </dialog>
+  );
+}

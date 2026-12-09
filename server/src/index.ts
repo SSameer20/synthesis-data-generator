@@ -6,6 +6,8 @@ import { AttachmentError, extractFile, MAX_FILE_TEXT } from "./attachments.js";
 import { BusyError, deleteConversation, getConversation, isBusy, listConversations, renameConversation, renameInConversations, sendMessage, type Conversation } from "./conversations.js";
 import { listFiles, readCsvPage, resolveDataFile } from "./pipeline/files.js";
 import { deleteProject, isProjectName, projectExists, renameProject } from "./pipeline/storage.js";
+import { ExportError, getExport, isExporting, listExports, removeExports, renameInExports, startExport } from "./etl/exports.js";
+import { getPublicTargets, removeConnection, removeTarget, renameTarget, setTarget, TargetError, urlInput } from "./etl/targets.js";
 import { getPublicSettings, isKeyRefused, saveSettings, settingsInput } from "./settings.js";
 
 const app = express();
@@ -156,8 +158,8 @@ app.patch("/api/projects/:name", async (req, res) => {
     res.status(404).json({ error: "project not found" });
     return;
   }
-  if (isBusy(from)) {
-    res.status(409).json({ error: "This project is generating data. Rename it when that finishes." });
+  if (isBusy(from) || isExporting(from)) {
+    res.status(409).json({ error: "This project is generating or exporting data. Rename it when that finishes." });
     return;
   }
   if (!(await renameProject(from, to))) {
@@ -165,6 +167,8 @@ app.patch("/api/projects/:name", async (req, res) => {
     return;
   }
   renameInConversations(from, to);
+  renameTarget(from, to);
+  renameInExports(from, to);
   res.json({ name: to });
 });
 
@@ -175,12 +179,99 @@ app.delete("/api/projects/:name", async (req, res) => {
     res.status(404).json({ error: "project not found" });
     return;
   }
-  if (isBusy(project)) {
-    res.status(409).json({ error: "This project is generating data. Delete it when that finishes." });
+  if (isBusy(project) || isExporting(project)) {
+    res.status(409).json({ error: "This project is generating or exporting data. Delete it when that finishes." });
     return;
   }
   await deleteProject(project);
+  removeTarget(project);
+  removeExports(project);
   res.status(204).end();
+});
+
+// Target databases. Connection strings are stored on the server and never sent back with a password.
+app.get("/api/targets", (_req, res) => {
+  res.json(getPublicTargets());
+});
+
+const targetSchema = z.union([
+  z.object({ url: urlInput, createDatabase: z.boolean().default(false) }),
+  z.object({ connectionId: z.string().min(1) }),
+]);
+
+app.put("/api/projects/:name/target", async (req, res) => {
+  const project = req.params.name;
+  const input = targetSchema.safeParse(req.body);
+  if (!input.success) {
+    res.status(400).json({ error: "Use a postgresql:// or mysql:// connection string with a host." });
+    return;
+  }
+  if (!(await projectExists(project))) {
+    res.status(404).json({ error: "project not found" });
+    return;
+  }
+  if (isExporting(project)) {
+    res.status(409).json({ error: "This project is exporting. Change the target when that finishes." });
+    return;
+  }
+  try {
+    const { label, database, dialect } = await setTarget(project, input.data);
+    res.json({ label, database, dialect });
+  } catch (error) {
+    // Connection problems are the user's to fix, so show them.
+    res.status(400).json({ error: error instanceof TargetError || error instanceof Error ? error.message : "Could not connect." });
+  }
+});
+
+app.delete("/api/projects/:name/target", (req, res) => {
+  removeTarget(req.params.name);
+  res.status(204).end();
+});
+
+app.delete("/api/connections/:id", (req, res) => {
+  if (!removeConnection(req.params.id)) {
+    res.status(409).json({ error: "A project still uses this connection." });
+    return;
+  }
+  res.status(204).end();
+});
+
+const exportSchema = z.object({ version: z.string().regex(/^v\d+$/).optional() });
+
+app.post("/api/projects/:name/exports", async (req, res) => {
+  const project = req.params.name;
+  const input = exportSchema.safeParse(req.body ?? {});
+  if (!input.success) {
+    res.status(400).json({ error: "Invalid version." });
+    return;
+  }
+  if (!(await projectExists(project))) {
+    res.status(404).json({ error: "project not found" });
+    return;
+  }
+  if (isBusy(project)) {
+    res.status(409).json({ error: "This project is generating data. Export it when that finishes." });
+    return;
+  }
+  try {
+    res.status(202).json(await startExport(project, input.data.version));
+  } catch (error) {
+    if (!(error instanceof ExportError)) throw error;
+    res.status(error.status).json({ error: error.message });
+  }
+});
+
+app.get("/api/projects/:name/exports", (req, res) => {
+  res.json(listExports(req.params.name));
+});
+
+app.get("/api/exports/:id", (req, res) => {
+  const job = getExport(req.params.id);
+  if (!job) {
+    res.status(404).json({ error: "This export does not exist." });
+    return;
+  }
+  res.json(job);
 });
 
 const PAGE_SIZE = 50;

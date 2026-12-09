@@ -5,6 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { deleteConversation, deleteProject, errorMessage, filePage, getConversations, getFiles, renameConversation, renameProject, type Attachment, type ConversationSummary, type FileNode, type Status } from "@/lib/api";
 import { ConfirmDialog } from "./confirm-dialog";
+import { ExportDialog } from "./export-dialog";
 import { FileTree } from "./file-tree";
 import { Icon, Logo } from "./icons";
 import { InlineCode } from "./inline-code";
@@ -53,6 +54,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [renaming, setRenaming] = useState<string | null>(null);
   const [renamingChat, setRenamingChat] = useState<ConversationSummary | null>(null);
   const [renames, setRenames] = useState(0);
+  const [exporting, setExporting] = useState<{ project: string; version?: string } | null>(null);
   const [deleting, setDeleting] = useState<{ kind: "chat"; chat: ConversationSummary } | { kind: "project"; project: string } | null>(null);
   const [collapsed, setCollapsed] = useState(false);
   const [open, setOpen] = useState({ chats: true, data: true });
@@ -168,7 +170,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             <SectionButton icon="data" title="Data" open={open.data} onClick={() => toggle("data")} />
             {open.data && (
               <div className="branch tree">
-                <FileTree nodes={files ?? []} selected={selected} onRename={setRenaming} onDelete={(project) => setDeleting({ kind: "project", project })} />
+                <FileTree nodes={files ?? []} selected={selected} onRename={setRenaming} onDelete={(project) => setDeleting({ kind: "project", project })} onExport={(project, version) => setExporting({ project, version })} />
                 {files?.length === 0 && <p className="hint">No datasets yet.</p>}
               </div>
             )}
@@ -192,6 +194,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           onClose={() => setRenamingChat(null)}
         />
       )}
+      {exporting && <ExportDialog project={exporting.project} version={exporting.version} onClose={() => setExporting(null)} />}
       {deleting && (
         <ConfirmDialog
           title={deleting.kind === "chat" ? "Delete chat" : "Delete project"}

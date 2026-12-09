@@ -1,0 +1,163 @@
+import { randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { readdir } from "node:fs/promises";
+import path from "node:path";
+import { askModel, type AskLlm } from "../pipeline/llm.js";
+import { createLog, withLog, type LogEntry } from "../pipeline/log.js";
+import { DATA_DIR, projectDir } from "../pipeline/storage.js";
+import { connect } from "./database.js";
+import { runEtl, type TableProgress, type ToolName } from "./etl-agent.js";
+import { readSource } from "./source.js";
+import { getTarget } from "./targets.js";
+
+const WORKERS = 4;
+/** Single-row retries can fail many times; the rest is in logs.jsonl. */
+const MAX_SHOWN_FAILURES = 20;
+
+export interface ExportActivity {
+  time: string;
+  agent: string;
+  event: string;
+  tool?: string;
+  params?: Record<string, unknown>;
+  tokens?: number;
+  durationMs?: number;
+  error?: string;
+}
+
+export interface ExportJob {
+  /** Also the run id in the project's logs.jsonl. */
+  id: string;
+  project: string;
+  version: string;
+  target: { label: string; database: string; dialect: string };
+  status: "running" | "done" | "partial" | "failed";
+  step?: ToolName;
+  startedAt: string;
+  finishedAt?: string;
+  tables: TableProgress[];
+  issues: string[];
+  error?: string;
+  activity: ExportActivity[];
+}
+
+const FILE = path.join(DATA_DIR, "exports.json");
+const jobs = new Map<string, ExportJob>();
+
+if (existsSync(FILE)) {
+  for (const job of JSON.parse(readFileSync(FILE, "utf8")) as ExportJob[]) {
+    if (job.status === "running") Object.assign(job, { status: "failed", error: "The server restarted during this export. Start it again.", finishedAt: new Date().toISOString() });
+    jobs.set(job.id, job);
+  }
+}
+
+function save() {
+  mkdirSync(DATA_DIR, { recursive: true });
+  writeFileSync(`${FILE}.tmp`, JSON.stringify([...jobs.values()], null, 2));
+  renameSync(`${FILE}.tmp`, FILE);
+}
+
+export const getExport = (id: string) => jobs.get(id);
+
+export const listExports = (project: string) =>
+  [...jobs.values()].filter((j) => j.project === project).sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+
+export const isExporting = (project: string) => [...jobs.values()].some((j) => j.project === project && j.status === "running");
+
+/** Keeps history after a rename. */
+export function renameInExports(from: string, to: string) {
+  for (const job of jobs.values()) if (job.project === from) job.project = to;
+  save();
+}
+
+export function removeExports(project: string) {
+  for (const [id, job] of jobs) if (job.project === project && job.status !== "running") jobs.delete(id);
+  save();
+}
+
+/** The highest vN folder that has a schema, or undefined. */
+export async function latestVersion(project: string): Promise<string | undefined> {
+  const entries = await readdir(projectDir(project)).catch(() => [] as string[]);
+  const versions = entries.map((e) => Number(/^v(\d+)$/.exec(e)?.[1] ?? 0)).filter(Boolean);
+  for (const n of versions.sort((a, b) => b - a)) {
+    if (existsSync(path.join(projectDir(project), `v${n}`, "schema.json"))) return `v${n}`;
+  }
+  return undefined;
+}
+
+export class ExportError extends Error {
+  constructor(message: string, readonly status = 400) {
+    super(message);
+  }
+}
+
+/** Starts the ETL agent in the background. Poll getExport until the status is not "running". */
+export async function startExport(project: string, version: string | undefined, ask: AskLlm = askModel): Promise<ExportJob> {
+  const target = getTarget(project);
+  if (!target) throw new ExportError("Add a target database for this project first.");
+  const chosen = version ?? (await latestVersion(project));
+  if (!chosen || !existsSync(path.join(projectDir(project), chosen, "schema.json"))) throw new ExportError("This project has no version to export.", 404);
+  // Checked after the awaits, then registered without awaiting, so two clicks cannot both start.
+  if (isExporting(project)) throw new ExportError("This project is already exporting. Wait for it to finish.", 409);
+  const job: ExportJob = {
+    id: randomUUID(),
+    project,
+    version: chosen,
+    target: { label: target.label, database: target.database, dialect: target.dialect },
+    status: "running",
+    startedAt: new Date().toISOString(),
+    tables: [],
+    issues: [],
+    activity: [],
+  };
+  jobs.set(job.id, job);
+  save();
+  void run(job, target.url, ask);
+  return job;
+}
+
+async function run(job: ExportJob, url: string, ask: AskLlm) {
+  const log = createLog(job.project, job.id, (entry) => addActivity(job, entry));
+  log("etl", "Export started", { tool: "start_export", params: { version: job.version, target: job.target.label } });
+  let db;
+  try {
+    const source = await readSource(job.project, job.version);
+    db = await connect(url, WORKERS);
+    const result = await runEtl(db, source, withLog(ask, log, "etl"), log, {
+      onStep: (step) => {
+        job.step = step;
+        save();
+      },
+      onTables: (tables) => {
+        job.tables = tables;
+        save();
+      },
+    });
+    Object.assign(job, { status: result.ok && !result.issues.length ? "done" : "partial", tables: result.tables, issues: result.issues });
+    log("etl", "Export finished", { status: job.status, issues: result.issues });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    Object.assign(job, { status: "failed", error: message });
+    log("etl", "Export failed", { error: message });
+  } finally {
+    await db?.close().catch(() => {});
+    job.finishedAt = new Date().toISOString();
+    job.step = undefined;
+    save();
+  }
+}
+
+/** Tool and LLM calls, without the per-batch lines (those are in logs.jsonl). */
+function addActivity(job: ExportJob, { time, agent, event, data }: LogEntry) {
+  const isLlm = event.startsWith("LLM call");
+  if (data.tool === "insert_batch" && (!data.error || job.activity.filter((a) => a.tool === "insert_batch").length >= MAX_SHOWN_FAILURES)) return;
+  if (!isLlm && !data.tool && !event.startsWith("Decision")) return;
+  job.activity.push({
+    time, agent, event,
+    tool: data.tool as string | undefined,
+    params: (data.params as Record<string, unknown> | undefined) ?? (data.reason ? { reason: data.reason } : undefined),
+    tokens: isLlm ? Number(data.inputTokens ?? 0) + Number(data.outputTokens ?? 0) : undefined,
+    durationMs: data.durationMs as number | undefined,
+    error: data.error as string | undefined,
+  });
+}

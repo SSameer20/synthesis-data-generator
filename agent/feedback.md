@@ -100,3 +100,15 @@
 - **Intake returns `questions: [{question, options}]`** instead of one `question` string. Code keeps 1 to 4 distinct options and at most 3 questions, and asks only for `create` and `propose`; still at most 2 rounds per request.
 - **Questions show as pills above the input bar.** One click per question; the last answer sends all answers as one message ("question answer" per line). Typing your own answer or "Decide for me" still works. Options are also stored as text, so memory and guardrail see the question.
 - **Not tested live** in a browser or against a real model; server tests cover naming, clashes, delete and option cleanup.
+
+# Task 7: decision log
+
+- **Two agents, one tool loop.** The SQL agent owns the target schema (inspect, plan, apply, foreign keys); the ETL agent owns batches, queue, retries and quality checks. Code lists the tools allowed in the current state and the LLM picks only where there is a real choice (retry or move on, repair or give up). A happy-path export therefore costs no tokens; a model error falls back to the first allowed tool.
+- **Types and keys from the schema, not the LLM.** FK columns take the parent key's type; keys and UNIQUE columns are `VARCHAR(255)` in MySQL so they can be indexed; `TIMESTAMPTZ`/`DATETIME`, `NUMERIC`/`DECIMAL(20,4)`, `UUID`/`CHAR(36)`.
+- **Foreign keys are added after loading**, so batches load in parallel and self references (manager_id) work. A FK with rows pointing to missing parents is skipped and reported instead of failing the export.
+- **The target ends up holding exactly the exported version:** missing tables created, same-column tables emptied, changed tables dropped and created. The dialog warns about this.
+- **Inserts are idempotent** (`ON CONFLICT DO NOTHING` / `INSERT IGNORE`), so a retry after a lost reply never doubles rows.
+- **Bad source rows are left out before loading** (repeated key, missing required value, wrong type) and reported, so one row never fails a batch of 500. Failed batches are retried smaller each round, down to single rows.
+- **Quality check:** row counts, keys missing in the target, and 25 sampled rows per table compared cell by cell after normalising (decimals, time zones, booleans). Missing and different rows are loaded again, at most 2 rounds.
+- **Connections:** saved on the server in `targets.config.json` (git-ignored, like API keys), shown only masked. Reusing a saved server creates a new database named after the project.
+- **Supported:** PostgreSQL (tested live, including injected lost writes and failing batches) and MySQL (SQL generation unit-tested only; no MySQL server here).

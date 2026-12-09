@@ -1,0 +1,159 @@
+import assert from "node:assert/strict";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { after, test } from "node:test";
+import type { Column, Dataset, Table } from "../src/pipeline/schema.js";
+
+// Set before importing: storage.ts and targets.ts read these on import.
+const dir = await mkdtemp(path.join(tmpdir(), "etl-"));
+process.env.DATA_DIR = dir;
+process.env.TARGETS_CONFIG = path.join(dir, ".targets.json");
+const dialect = await import("../src/etl/dialect.js");
+const { readSource, checkSource } = await import("../src/etl/source.js");
+const { allowedTools, runEtl } = await import("../src/etl/etl-agent.js");
+const { connect } = await import("../src/etl/database.js");
+const targets = await import("../src/etl/targets.js");
+after(() => rm(dir, { recursive: true }));
+
+const col = (name: string, type: Column["type"], extra: Partial<Column> = {}): Column => ({
+  name, type, description: "", primaryKey: false, nullable: false, unique: false, references: null,
+  allowedValues: null, template: null, pattern: null, min: null, max: null, notBefore: null, ...extra,
+});
+
+const users: Table = {
+  name: "users", description: "people", rows: 3,
+  columns: [col("id", "uuid", { primaryKey: true }), col("email", "string", { unique: true }), col("active", "boolean"), col("joined", "datetime"), col("manager_id", "uuid", { references: "users", nullable: true })],
+};
+const orders: Table = {
+  name: "orders", description: "orders", rows: 4,
+  columns: [col("id", "integer", { primaryKey: true }), col("user_id", "uuid", { references: "users" }), col("total", "decimal"), col("placed_on", "date"), col("note", "string", { nullable: true })],
+};
+const dataset: Dataset = { tables: [users, orders] };
+
+const U = ["8f0e6f8e-1111-4c1e-9c1e-000000000001", "8f0e6f8e-1111-4c1e-9c1e-000000000002", "8f0e6f8e-1111-4c1e-9c1e-000000000003"];
+const usersCsv = `id,email,active,joined,manager_id
+${U[0]},a@example.com,true,2025-01-02T03:04:05Z,${U[1]}
+${U[1]},b@example.com,false,2025-02-03T04:05:06Z,
+${U[2]},"c, quoted@example.com",true,2025-03-04T05:06:07Z,${U[0]}
+`;
+// The second id 3 repeats a key, id 4 has a bad number, id 5 misses its user: all three are left out.
+const ordersCsv = `id,user_id,total,placed_on,note
+1,${U[0]},10.50,2025-01-05,first
+2,${U[1]},20,2025-12-31,
+3,${U[2]},30.25,2025-06-15,"line ""quoted"""
+3,${U[2]},99,2025-06-15,dupe
+4,${U[0]},abc,2025-06-15,bad
+5,,1,2025-06-15,no user
+6,${U[1]},0.1,2024-02-29,leap
+`;
+
+async function writeVersion(project: string, version: string, data: Dataset, files: Record<string, string>) {
+  const folder = path.join(dir, project, version);
+  await mkdir(folder, { recursive: true });
+  await writeFile(path.join(folder, "schema.json"), JSON.stringify(data));
+  for (const [name, text] of Object.entries(files)) await writeFile(path.join(folder, `${name}.csv`), text);
+}
+
+test("dialects: types, keys and inserts for Postgres and MySQL", () => {
+  const pg = dialect.createTableSql("postgres", dataset, orders);
+  assert.match(pg, /"user_id" UUID NOT NULL/); // takes the parent key's type
+  assert.match(pg, /"total" NUMERIC NOT NULL/);
+  assert.match(pg, /"note" TEXT,/);
+  assert.match(pg, /PRIMARY KEY \("id"\)/);
+  const my = dialect.createTableSql("mysql", dataset, users);
+  assert.match(my, /`id` CHAR\(36\) NOT NULL/);
+  assert.match(my, /`email` VARCHAR\(255\) NOT NULL/); // unique, so it can be indexed
+  assert.match(my, /`joined` DATETIME NOT NULL/);
+  assert.match(my, /UNIQUE \(`email`\)/);
+  assert.match(dialect.insertSql("postgres", orders, 2), /\(\$6, \$7, \$8, \$9, \$10\)\nON CONFLICT DO NOTHING$/);
+  assert.match(dialect.insertSql("mysql", orders, 1), /^INSERT IGNORE INTO `orders`/);
+  assert.deepEqual(dialect.foreignKeys("postgres", dataset).map((f) => f.name), ["fk_users_manager_id", "fk_orders_user_id"]);
+  assert.equal(dialect.toDbValue("mysql", users.columns[3], "2025-01-02T03:04:05Z"), "2025-01-02 03:04:05");
+  assert.equal(dialect.toDbValue("mysql", users.columns[2], "true"), 1);
+  assert.equal(dialect.normalize(users.columns[3], "2025-01-02 08:34:05+05:30"), "2025-01-02T03:04:05.000Z");
+  assert.equal(dialect.normalize(orders.columns[2], "10.5000"), dialect.normalize(orders.columns[2], "10.50"));
+  assert.equal(dialect.batchRows({ ...orders, columns: Array(300).fill(orders.columns[0]) }), 100);
+});
+
+test("source check leaves out rows the target would refuse", async () => {
+  await writeVersion("shop", "v1", dataset, { users: usersCsv, orders: ordersCsv });
+  const source = await readSource("shop", "v1");
+  const checks = checkSource(source);
+  assert.deepEqual(checks.map((c) => [c.table, c.rows, c.valid]), [["users", 3, 3], ["orders", 7, 4]]);
+  assert.deepEqual([checks[1].duplicateKeys, checks[1].badValues, checks[1].missingRequired], [1, 1, 1]);
+  assert.equal(source.tables.get("users")!.rows[2][1], "c, quoted@example.com");
+});
+
+test("tool order: code allows only safe next steps", () => {
+  const base = { failed: [], retryRounds: 0, repairs: 0 };
+  assert.deepEqual(allowedTools(base), ["inspect_target"]);
+  const loaded = { ...base, target: [], plan: { tables: [], statements: [] }, applied: true, sourceChecked: [], batches: [], ran: true };
+  assert.deepEqual(allowedTools({ ...loaded, failed: [{ id: "x", payload: { table: "t", rows: [] }, attempts: 1 }] }), ["retry_failed", "quality_check"]);
+  const quality = [{ table: "t", expected: 2, target: 1, missing: [1], mismatched: [], extra: 0 }];
+  assert.deepEqual(allowedTools({ ...loaded, quality }), ["load_missing", "add_relationships"]);
+  assert.deepEqual(allowedTools({ ...loaded, quality, repairs: 2 }), ["add_relationships"]);
+});
+
+test("names and masking", () => {
+  assert.equal(targets.toDatabaseName("SaaS-dataset v2"), "saas_dataset_v2");
+  assert.equal(targets.toDatabaseName("2024 sales"), "db_2024_sales");
+  assert.equal(targets.maskUrl("postgresql://me:secret@db.example.com:5432/x?sslmode=require"), "postgresql://me:••••@db.example.com:5432/x");
+  assert.equal(targets.urlInput.safeParse("https://example.com").success, false);
+  assert.equal(targets.urlInput.safeParse("postgres://u:p@localhost/db").success, true);
+});
+
+// Needs a Postgres server: PG_TEST_URL=postgresql://user@localhost:5432/postgres npm test
+// It creates one database named etltest_<pid>, and drops only that one at the end.
+const url = process.env.PG_TEST_URL;
+
+test("live Postgres: lost writes, failing batches, bad rows and a changed schema are all handled", { skip: !url && "PG_TEST_URL not set" }, async () => {
+  const project = `etltest-${process.pid}`;
+  await writeVersion(project, "v1", dataset, { users: usersCsv, orders: ordersCsv });
+  const target = await targets.setTarget(project, { url: url!, createDatabase: true });
+  assert.equal(target.database, `etltest_${process.pid}`);
+  const db = await connect(target.url, 4);
+  const asked: string[][] = [];
+  const ask = (async (schema: any) => {
+    asked.push(schema.shape.tool.options);
+    return schema.parse({ tool: schema.shape.tool.options[0], reason: "test" });
+  }) as any;
+  const events = { onStep: () => {}, onTables: () => {} };
+  try {
+    // The first insert into orders fails; the retry is lost (no error, nothing written).
+    let ordersInserts = 0;
+    const faulty = {
+      ...db,
+      query: async (sql: string, params?: unknown[]) => {
+        if (sql.startsWith('INSERT INTO "orders"') && ++ordersInserts <= 2) {
+          if (ordersInserts === 1) throw new Error("connection reset");
+          return [];
+        }
+        return db.query(sql, params);
+      },
+    };
+    const result = await runEtl(faulty as any, await readSource(project, "v1"), ask, () => {}, events);
+    assert.deepEqual(result.tables.map((t) => [t.name, t.targetRows]), [["users", 3], ["orders", 4]]);
+    assert.ok(result.issues.every((i) => i.includes("left out")), result.issues.join("; "));
+    assert.deepEqual(result.relationships!.added.sort(), ["fk_orders_user_id", "fk_users_manager_id"]);
+    assert.ok(asked.some((o) => o.includes("retry_failed")) && asked.some((o) => o.includes("load_missing")), "the model chose at both branches");
+
+    const [row] = await db.query<any>(`SELECT total, placed_on, note FROM orders WHERE id = 3`);
+    assert.deepEqual([String(Number(row.total)), row.placed_on, row.note], ["30.25", "2025-06-15", 'line "quoted"']);
+    const [user] = await db.query<any>(`SELECT email, active FROM users WHERE manager_id IS NULL`);
+    assert.deepEqual([user.email, user.active], ["b@example.com", false]);
+
+    // v2 drops a column: orders is created again, users is emptied and loaded again.
+    const orders2 = { ...orders, columns: orders.columns.filter((c) => c.name !== "note") };
+    await writeVersion(project, "v2", { tables: [users, orders2] }, { users: usersCsv, orders: ordersCsv.replace(/,("[^"]*"|[^,\n]*)$/gm, "") });
+    const second = await runEtl(db, await readSource(project, "v2"), ask, () => {}, events);
+    assert.deepEqual(second.tables.map((t) => [t.name, t.action, t.targetRows]), [["users", "empty", 3], ["orders", "recreate", 4]]);
+    const columns = await db.query<any>(`SELECT column_name FROM information_schema.columns WHERE table_name = 'orders'`);
+    assert.equal(columns.some((c) => c.column_name === "note"), false);
+  } finally {
+    await db.close();
+    const admin = await connect(url!);
+    if (/^etltest_\d+$/.test(target.database)) await admin.query(`DROP DATABASE IF EXISTS "${target.database}"`);
+    await admin.close();
+  }
+});
