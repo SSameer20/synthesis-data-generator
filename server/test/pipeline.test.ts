@@ -440,3 +440,23 @@ test("project page: versions newest first, rows counted from the CSV files", asy
   assert.equal(v1.rows, 3);
   assert.equal(detail.versions[0].tables[0].rows, null); // no CSV written yet
 });
+
+test("a .sql file keeps the schema and only a few inserts per table", async () => {
+  const sql = [
+    "-- dump header",
+    "SET NAMES utf8mb4;",
+    "/* block comment; with semicolon */",
+    "CREATE TABLE users (id INT PRIMARY KEY, email VARCHAR(255) NOT NULL UNIQUE, note TEXT DEFAULT 'a;b');",
+    "CREATE TABLE orders (id INT PRIMARY KEY, user_id INT REFERENCES users(id));",
+    ...Array.from({ length: 10 }, (_, i) => `INSERT INTO users VALUES (${i}, 'u${i}@x.com', 'it''s; fine');`),
+    "ALTER TABLE orders ADD COLUMN total NUMERIC(10,2);",
+  ].join("\n");
+  const { text } = await extractFile("schema.sql", Buffer.from(sql));
+  assert.match(text, /CREATE TABLE users \(id INT PRIMARY KEY, email VARCHAR\(255\) NOT NULL UNIQUE, note TEXT DEFAULT 'a;b'\);/);
+  assert.match(text, /REFERENCES users\(id\)/);
+  assert.match(text, /ALTER TABLE orders ADD COLUMN total/);
+  assert.equal(text.match(/INSERT INTO users/g)?.length, 3);
+  assert.match(text, /it''s; fine/);
+  assert.match(text, /users: first 3 of 10 inserts/);
+  assert.doesNotMatch(text, /dump header|block comment|SET NAMES/);
+});

@@ -11,7 +11,7 @@ const EXAMPLES = [
   { title: "Online shop", text: "Customers, products, orders and reviews.", prompt: "Online shop with 1000 customers, 100 products, orders, order items and product reviews" },
   { title: "SaaS billing", text: "Users, plans, subscriptions and payments.", prompt: "SaaS app with 500 users, 4 plans, their subscriptions and payments" },
   { title: "Clinic visits", text: "Patients, doctors and their appointments.", prompt: "Clinic with 300 patients, 20 doctors and their appointments" },
-  { title: "Your own schema", text: "Add a json, csv, xlsx, txt or pdf file." },
+  { title: "Your own schema", text: "Add a sql, json, csv, xlsx, txt or pdf file." },
 ];
 
 export function NewChat() {

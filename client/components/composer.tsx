@@ -6,7 +6,7 @@ import { formatTime } from "@/lib/format";
 import { useShell, type Draft } from "./app-shell";
 import { Icon } from "./icons";
 
-const FILE_TYPES = ".json,.csv,.xlsx,.txt,.pdf";
+const FILE_TYPES = ".json,.csv,.xlsx,.sql,.txt,.pdf";
 const MAX_FILES = 5;
 const MAX_MATCHES = 8;
 const MAX_JOBS = 3;
@@ -200,7 +200,7 @@ export function Composer({ draftKey, placeholder, disabled = false, onSend, hand
         </div>
       )}
       <div className="bar">
-        <button type="button" className="round add" aria-label="Add files" title="Add json, csv, xlsx, txt or pdf files" disabled={busy !== null} onClick={() => picker.current?.click()}>
+        <button type="button" className="round add" aria-label="Add files" title="Add sql, json, csv, xlsx, txt or pdf files" disabled={busy !== null} onClick={() => picker.current?.click()}>
           {busy === "reading" ? <span className="spinner" /> : <Icon name="plus" />}
         </button>
         <input ref={picker} type="file" hidden multiple accept={FILE_TYPES} onChange={(e) => { void addFiles([...e.target.files!]); e.target.value = ""; }} />

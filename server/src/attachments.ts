@@ -50,13 +50,72 @@ async function readContent(type: string, content: Buffer): Promise<string> {
         })
         .join("\n\n");
     }
+    case ".sql":
+      return describeSql(content.toString("utf8").replace(/^\uFEFF/, ""));
     case ".pdf": {
       const { text } = await extractText(await getDocumentProxy(new Uint8Array(content)));
       return text.join("\n");
     }
     default:
-      throw new AttachmentError("Use a json, csv, xlsx, txt or pdf file.");
+      throw new AttachmentError("Use a json, csv, xlsx, sql, txt or pdf file.");
   }
+}
+
+const SQL_SAMPLE_INSERTS = 3;
+
+/**
+ * A .sql file: schema statements (CREATE, ALTER, indexes, comments on columns) are kept whole.
+ * A data dump's INSERTs are cut to a few per table so the schema fits in the text limit.
+ */
+export function describeSql(sql: string): string {
+  // Statements end at a semicolon outside quotes; -- and /* */ comments are dropped.
+  const statements: string[] = [];
+  let current = "";
+  let quote: string | null = null;
+  for (let i = 0; i < sql.length; i++) {
+    const c = sql[i];
+    if (quote) {
+      current += c;
+      if (c === quote) quote = sql[i + 1] === quote ? (current += sql[++i], quote) : null;
+      continue;
+    }
+    if (c === "-" && sql[i + 1] === "-") {
+      while (i < sql.length && sql[i] !== "\n") i++;
+      current += "\n";
+      continue;
+    }
+    if (c === "/" && sql[i + 1] === "*") {
+      const end = sql.indexOf("*/", i + 2);
+      i = end === -1 ? sql.length : end + 1;
+      continue;
+    }
+    if (c === "'" || c === '"' || c === "`") quote = c;
+    if (c === ";") {
+      statements.push(current.trim());
+      current = "";
+      continue;
+    }
+    current += c;
+  }
+  if (current.trim()) statements.push(current.trim());
+
+  const inserts = new Map<string, number>();
+  const kept: string[] = [];
+  for (const statement of statements.filter(Boolean)) {
+    const insert = /^insert\s+(?:ignore\s+)?into\s+([`"\w.]+)/i.exec(statement);
+    if (insert) {
+      const table = insert[1].replace(/[`"]/g, "");
+      const seen = (inserts.get(table) ?? 0) + 1;
+      inserts.set(table, seen);
+      if (seen <= SQL_SAMPLE_INSERTS) kept.push(statement.length > 1500 ? `${statement.slice(0, 1500)} …` : statement);
+      continue;
+    }
+    // Session settings and transaction control say nothing about the schema.
+    if (/^(set|begin|commit|start transaction|lock tables|unlock tables|use)\b/i.test(statement)) continue;
+    kept.push(statement);
+  }
+  const dropped = [...inserts].filter(([, n]) => n > SQL_SAMPLE_INSERTS).map(([t, n]) => `${t}: first ${SQL_SAMPLE_INSERTS} of ${n} inserts`);
+  return kept.map((s) => `${s};`).join("\n\n") + (dropped.length ? `\n\n(${dropped.join("; ")})` : "");
 }
 
 /** A sheet of sample data needs only a few rows; a sheet that lists columns is kept whole. */
