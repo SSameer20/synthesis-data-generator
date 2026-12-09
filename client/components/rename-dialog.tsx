@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { errorMessage } from "@/lib/api";
 
 interface Props {
-  kind: "project" | "chat";
+  kind: "project" | "chat" | "connection";
   current: string;
   /** Returns what is wrong with a name, if anything. */
   validate: (name: string) => string | undefined;
@@ -47,7 +47,7 @@ export function RenameDialog({ kind, current, validate, onSave, onClose }: Props
         <h2 id="rename-title">Rename {kind}</h2>
         <input
           autoFocus
-          aria-label={kind === "project" ? "Project name" : "Chat name"}
+          aria-label={`${kind[0].toUpperCase()}${kind.slice(1)} name`}
           aria-invalid={!!issue}
           aria-describedby="rename-issue"
           value={value}

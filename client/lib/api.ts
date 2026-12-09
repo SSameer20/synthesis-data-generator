@@ -194,12 +194,12 @@ export const deleteProject = (project: string) => request<null>(`/api/projects/$
 export type Dialect = "postgres" | "mysql";
 
 export interface Targets {
-  /** Saved connection strings, without passwords. */
-  connections: { id: string; label: string; dialect: Dialect; projects: string[] }[];
-  projects: Record<string, { connectionId: string; database: string; label: string; dialect?: Dialect }>;
+  /** Saved connections by name. Connection strings never reach the browser. */
+  connections: { id: string; name: string; dialect: Dialect; projects: string[] }[];
+  projects: Record<string, { connectionId: string; connectionName: string; database: string; dialect?: Dialect }>;
 }
 
-export type TargetInput = { url: string; createDatabase: boolean } | { connectionId: string };
+export type TargetInput = { name: string; url: string; createDatabase: boolean } | { connectionId: string };
 
 export type ExportStatus = "running" | "done" | "partial" | "failed";
 
@@ -254,7 +254,9 @@ export interface ExportJob {
   activity: Activity[];
 }
 
-export const addConnection = (dialect: Dialect, url: string) => sendJson<{ id: string; label: string }>("POST", "/api/connections", { dialect, url });
+export const addConnection = (name: string, dialect: Dialect, url: string) => sendJson<{ id: string; name: string }>("POST", "/api/connections", { name, dialect, url });
+
+export const renameConnection = (id: string, name: string) => sendJson<{ name: string }>("PATCH", `/api/connections/${encodeURIComponent(id)}`, { name });
 
 export const removeConnection = (id: string) => request<null>(`/api/connections/${encodeURIComponent(id)}`, { method: "DELETE" });
 

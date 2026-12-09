@@ -110,11 +110,15 @@ const url = process.env.PG_TEST_URL;
 test("live Postgres: lost writes, failing batches, bad rows and a changed schema are all handled", { skip: !url && "PG_TEST_URL not set" }, async () => {
   const project = `etltest-${process.pid}`;
   await writeVersion(project, "v1", dataset, { users: usersCsv, orders: ordersCsv });
-  await assert.rejects(targets.addConnection("mysql", url!), /not a mysql/);
-  const saved = await targets.addConnection("postgres", url!);
-  assert.deepEqual(targets.getPublicTargets().connections.map((c) => c.id), [saved.id]);
+  await assert.rejects(targets.addConnection("pg", "mysql", url!), /not a mysql/);
+  const saved = await targets.addConnection("local pg", "postgres", url!);
+  await assert.rejects(targets.addConnection("other", "postgres", url!), /already saved as "local pg"/);
+  const listed = targets.getPublicTargets();
+  assert.deepEqual(listed.connections.map((c) => [c.id, c.name]), [[saved.id, "local pg"]]);
+  assert.doesNotMatch(JSON.stringify(listed), /localhost|:\/\//); // nothing of the string reaches the browser
   const target = await targets.setTarget(project, { connectionId: saved.id });
   assert.equal(target.database, `etltest_${process.pid}`);
+  assert.equal(target.label, `local pg / etltest_${process.pid}`);
   const db = await connect(target.url, 4);
   const asked: string[][] = [];
   const ask = (async (schema: any) => {

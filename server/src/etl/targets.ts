@@ -10,7 +10,7 @@ const FILE = path.resolve(process.env.TARGETS_CONFIG ?? path.join(import.meta.di
 
 const storeSchema = z.object({
   /** Connection strings as pasted. */
-  connections: z.array(z.object({ id: z.string(), url: z.string(), addedAt: z.string() })),
+  connections: z.array(z.object({ id: z.string(), name: z.string().optional(), url: z.string(), addedAt: z.string() })),
   /** Where each project is loaded: a saved connection and a database on its server. */
   projects: z.record(z.string(), z.object({ connectionId: z.string(), database: z.string() })),
 });
@@ -18,8 +18,16 @@ type Store = z.infer<typeof storeSchema>;
 
 function read(): Store {
   if (!existsSync(FILE)) return { connections: [], projects: {} };
-  return storeSchema.parse(JSON.parse(readFileSync(FILE, "utf8")));
+  const store = storeSchema.parse(JSON.parse(readFileSync(FILE, "utf8")));
+  // Connections saved before names existed.
+  store.connections.forEach((c, i) => (c.name ??= `Connection ${i + 1}`));
+  return store;
 }
+
+/** The name the user gave a connection. The connection string itself never leaves the server. */
+const nameOf = (c: Store["connections"][number]) => c.name!;
+
+export const connectionName = z.string().transform((n) => n.replace(/\s+/g, " ").trim()).pipe(z.string().min(1).max(40));
 
 function write(store: Store) {
   writeFileSync(`${FILE}.tmp`, JSON.stringify(store, null, 2), { mode: 0o600 });
@@ -66,6 +74,7 @@ export interface Target {
   url: string;
   dialect: Dialect;
   database: string;
+  /** Connection name and database, such as "local-pg / saas_dataset". Safe to show. */
   label: string;
 }
 
@@ -76,7 +85,7 @@ export function getTarget(project: string): Target | undefined {
   const connection = entry && store.connections.find((c) => c.id === entry.connectionId);
   if (!entry || !connection) return undefined;
   const url = withDatabase(connection.url, entry.database);
-  return { url, dialect: dialectOf(url), database: entry.database, label: maskUrl(url) };
+  return { url, dialect: dialectOf(url), database: entry.database, label: `${nameOf(connection)} / ${entry.database}` };
 }
 
 /** What the browser may see: no passwords. */
@@ -85,14 +94,15 @@ export function getPublicTargets() {
   return {
     connections: store.connections.map((c) => ({
       id: c.id,
-      label: maskUrl(c.url),
+      name: nameOf(c),
       dialect: dialectOf(c.url),
       projects: Object.entries(store.projects).filter(([, p]) => p.connectionId === c.id).map(([name]) => name),
     })),
     projects: Object.fromEntries(
       Object.entries(store.projects).map(([name, p]) => {
         const target = getTarget(name);
-        return [name, { connectionId: p.connectionId, database: p.database, label: target?.label ?? "", dialect: target?.dialect }];
+        const connection = store.connections.find((c) => c.id === p.connectionId);
+        return [name, { connectionId: p.connectionId, connectionName: connection ? nameOf(connection) : "", database: p.database, dialect: target?.dialect }];
       }),
     ),
   };
@@ -119,7 +129,7 @@ async function ensureDatabase(url: string, database: string): Promise<void> {
 
 export type TargetInput =
   /** A pasted connection string. Its database is used, or a new one named after the project when it has none or `createDatabase`. */
-  | { url: string; createDatabase: boolean }
+  | { name: string; url: string; createDatabase: boolean }
   /** A connection saved for another project: a new database named after this project, on the same server. */
   | { connectionId: string };
 
@@ -141,7 +151,8 @@ export async function setTarget(project: string, input: TargetInput): Promise<Ta
     await db.close();
     connection = store.connections.find((c) => c.url === input.url);
     if (!connection) {
-      connection = { id: randomUUID(), url: input.url, addedAt: new Date().toISOString() };
+      assertNameFree(store, input.name);
+      connection = { id: randomUUID(), name: input.name, url: input.url, addedAt: new Date().toISOString() };
       store.connections.push(connection);
     }
   }
@@ -166,19 +177,35 @@ export function renameTarget(from: string, to: string) {
 }
 
 /** Saves a server from Settings, after checking that it answers. Projects then reuse it from the export dialog. */
-export async function addConnection(dialect: Dialect, url: string): Promise<{ id: string; label: string }> {
+function assertNameFree(store: Store, name: string, except?: string) {
+  if (store.connections.some((c) => c.id !== except && nameOf(c).toLowerCase() === name.toLowerCase())) {
+    throw new TargetError(`A connection named "${name}" already exists.`);
+  }
+}
+
+export async function addConnection(name: string, dialect: Dialect, url: string): Promise<{ id: string; name: string }> {
   if (dialectOf(url) !== dialect) throw new TargetError(`This is not a ${dialect === "postgres" ? "postgresql://" : "mysql://"} connection string.`);
   // Postgres needs some database to connect to; MySQL none.
   const db = await connect(dialect === "postgres" ? withDatabase(url, databaseOf(url) || "postgres") : url);
   await db.close();
   const store = read();
-  let connection = store.connections.find((c) => c.url === url);
-  if (!connection) {
-    connection = { id: randomUUID(), url, addedAt: new Date().toISOString() };
-    store.connections.push(connection);
-    write(store);
-  }
-  return { id: connection.id, label: maskUrl(url) };
+  const same = store.connections.find((c) => c.url === url);
+  if (same) throw new TargetError(`This connection is already saved as "${nameOf(same)}".`);
+  assertNameFree(store, name);
+  const connection = { id: randomUUID(), name, url, addedAt: new Date().toISOString() };
+  store.connections.push(connection);
+  write(store);
+  return { id: connection.id, name };
+}
+
+export function renameConnection(id: string, name: string): boolean {
+  const store = read();
+  const connection = store.connections.find((c) => c.id === id);
+  if (!connection) return false;
+  assertNameFree(store, name, id);
+  connection.name = name;
+  write(store);
+  return true;
 }
 
 /** A connection is removed only when no project uses it. */

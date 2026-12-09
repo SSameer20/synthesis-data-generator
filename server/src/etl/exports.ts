@@ -49,6 +49,7 @@ const jobs = new Map<string, ExportJob>();
 if (existsSync(FILE)) {
   for (const job of JSON.parse(readFileSync(FILE, "utf8")) as ExportJob[]) {
     job.batches ??= []; // saved before batches were tracked
+    if (job.target.label.includes("://")) job.target.label = job.target.database; // saved before connections had names
     if (job.status === "running") Object.assign(job, { status: "failed", error: "The server restarted during this export. Start it again.", finishedAt: new Date().toISOString() });
     jobs.set(job.id, job);
   }

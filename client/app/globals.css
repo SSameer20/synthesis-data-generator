@@ -191,9 +191,16 @@ input, select, textarea { padding: 7px 10px; background: var(--bg); border: 1px 
 .settings.databases { padding-top: 0; }
 .databases .field-row { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 8px; margin: 8px 0; }
 .databases select, .databases #connection-url { width: 100%; margin: 0; }
+.databases .connection-name { display: block; width: 100%; margin: 8px 0 14px; }
+.connection-title { font-weight: 500; }
+.connection-list .secret { flex: 1; color: var(--muted); letter-spacing: 0.1em; }
+.connection-list .icon-button { width: 28px; height: 28px; }
+.connection-list .icon-button .icon { width: 14px; height: 14px; }
+.connection-list .used-by { order: 1; flex-basis: 100%; overflow: hidden; text-overflow: ellipsis; }
+.target-name { font-weight: 500; white-space: nowrap; }
 .databases #connection-url { font-family: ui-monospace, monospace; font-size: 13px; }
 .connection-list { display: grid; gap: 8px; margin: 18px 0 0; }
-.connection-list li { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; }
+.connection-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; }
 .connection-list code { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
 .connection-list .muted { font-size: 12px; white-space: nowrap; }
 
@@ -279,7 +286,7 @@ dialog p { min-height: 21px; margin-top: 6px; font-size: 13px; }
 .export-dialog h2 .icon, .export-head .icon { width: 18px; height: 18px; vertical-align: -3px; }
 .export-dialog form { display: grid; gap: 8px; margin-top: 14px; }
 .export-dialog form > label:not(.check) { font-weight: 500; font-size: 14px; }
-.export-dialog input:not([type]), .export-dialog select { width: 100%; margin: 0; font-family: ui-monospace, monospace; font-size: 13px; }
+.export-dialog input:not([type]), .export-dialog input[type="password"], .export-dialog select { width: 100%; margin: 0; font-family: ui-monospace, monospace; font-size: 13px; }
 .export-dialog .check { display: flex; align-items: center; gap: 8px; font-size: 14px; }
 .export-dialog .check input, .export-dialog .segmented input { display: inline; width: auto; margin: 0; }
 .export-dialog .hint { min-height: 0; margin: 0; }
@@ -308,7 +315,7 @@ dialog p { min-height: 21px; margin-top: 6px; font-size: 13px; }
 .export-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 16px; font-size: 13px; }
 
 /* Jobs */
-.job-kind { margin-left: auto; padding: 0 5px; border-radius: 4px; background: var(--hover); color: var(--muted); font-size: 10px; font-weight: 600; letter-spacing: 0.03em; }
+.job-kind { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-left: auto; padding: 0 5px; border-radius: 4px; background: var(--hover); color: var(--muted); font-size: 10px; font-weight: 600; letter-spacing: 0.03em; }
 .all-jobs { color: var(--accent) !important; font-size: 13px; }
 .crumbs { margin: 0 0 6px; color: var(--muted); font-size: 13px; }
 .crumbs a { color: var(--accent); }

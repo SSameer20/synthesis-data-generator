@@ -117,3 +117,10 @@
 - **Jobs is only about ETL exports** (generation runs stay in their chats). Sidebar "Jobs" lists the latest 6 exports and links to `/jobs`: all exports with filters (running, failed or with issues), rows, batches and duration.
 - **Batch detail on each export page:** every insert batch with step (load, retry, repair), row range, tries, time and error; a failed batch shows as "split for retry" with its smaller batches.
 - **Export batches are saved at most every 300 ms**, since single-row retries can produce hundreds of updates.
+
+# Task 8: decision log
+
+- **Connections are saved under a name** (unique ignoring case, up to 40 characters). The browser gets only the name, type, the database name and which projects use it; the list shows `••••` instead of any part of the string, not even the host.
+- **Export dialog, export page and jobs show "name / database"**, never the URL. Older exports that stored a masked URL show just the database.
+- **Connections saved before names existed are called "Connection 1", "Connection 2"**, and can be renamed from Settings.
+- **The same string cannot be saved twice**; the error names the existing connection.

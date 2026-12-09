@@ -71,8 +71,8 @@ export button -> ETL agent (tool loop) -> SQL agent: inspect_target -> plan_sche
 - `POST /api/attachments?name=`: file as body (max 5 MB), returns its text to send with a message.
 - `GET`, `PUT /api/settings`: provider and key. Keys are never returned.
 - `PATCH /api/projects/:name` `{ "name": "..." }`: rename. 409 if the name is taken or the project is busy.
-- `POST /api/connections` `{ dialect, url }`: save a server from Settings after a test connection (the type must match the URL). `DELETE /api/connections/:id`: only when no project uses it.
-- `GET /api/targets`: saved connections and project targets, without passwords. `PUT /api/projects/:name/target` `{ url, createDatabase }` or `{ connectionId }`: test, create the database if asked, save. `DELETE` to remove.
+- `POST /api/connections` `{ name, dialect, url }`: save a server from Settings under a unique name, after a test connection (the type must match the URL). `PATCH /api/connections/:id` `{ name }`: rename. The browser only ever gets names, types and database names, never the connection string. `DELETE /api/connections/:id`: only when no project uses it.
+- `GET /api/targets`: saved connections and project targets, without passwords. `PUT /api/projects/:name/target` `{ name, url, createDatabase }` or `{ connectionId }`: test, create the database if asked, save. `DELETE` to remove.
 - `POST /api/projects/:name/exports` `{ version? }`: start the ETL agent (latest version without one). `GET /api/exports/:id`: poll until not `running` (`done`, `partial`, `failed`). `GET /api/projects/:name/exports`: history.
 - `GET /api/jobs`: every ETL export, newest first, with row and batch counts. Details, including every insert batch with tries, retries (split batches) and errors, are in `GET /api/exports/:id`.
 - `GET /api/files`: data folder as a tree.

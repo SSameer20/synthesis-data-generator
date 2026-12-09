@@ -7,7 +7,7 @@ import { BusyError, deleteConversation, getConversation, isBusy, listConversatio
 import { listFiles, readCsvPage, resolveDataFile } from "./pipeline/files.js";
 import { deleteProject, isProjectName, projectExists, renameProject } from "./pipeline/storage.js";
 import { ExportError, getExport, isExporting, listAllExports, listExports, removeExports, renameInExports, startExport } from "./etl/exports.js";
-import { addConnection, getPublicTargets, removeConnection, removeTarget, renameTarget, setTarget, TargetError, urlInput } from "./etl/targets.js";
+import { addConnection, connectionName, getPublicTargets, renameConnection, removeConnection, removeTarget, renameTarget, setTarget, TargetError, urlInput } from "./etl/targets.js";
 import { getPublicSettings, isKeyRefused, saveSettings, settingsInput } from "./settings.js";
 
 const app = express();
@@ -195,7 +195,7 @@ app.get("/api/targets", (_req, res) => {
 });
 
 const targetSchema = z.union([
-  z.object({ url: urlInput, createDatabase: z.boolean().default(false) }),
+  z.object({ name: connectionName, url: urlInput, createDatabase: z.boolean().default(false) }),
   z.object({ connectionId: z.string().min(1) }),
 ]);
 
@@ -203,7 +203,7 @@ app.put("/api/projects/:name/target", async (req, res) => {
   const project = req.params.name;
   const input = targetSchema.safeParse(req.body);
   if (!input.success) {
-    res.status(400).json({ error: "Use a postgresql:// or mysql:// connection string with a host." });
+    res.status(400).json({ error: "Give the connection a name of up to 40 characters, and use a postgresql:// or mysql:// connection string with a host." });
     return;
   }
   if (!(await projectExists(project))) {
@@ -228,18 +228,36 @@ app.delete("/api/projects/:name/target", (req, res) => {
   res.status(204).end();
 });
 
-const connectionSchema = z.object({ dialect: z.enum(["postgres", "mysql"]), url: urlInput });
+const connectionSchema = z.object({ name: connectionName, dialect: z.enum(["postgres", "mysql"]), url: urlInput });
 
 app.post("/api/connections", async (req, res) => {
   const input = connectionSchema.safeParse(req.body);
   if (!input.success) {
-    res.status(400).json({ error: "Use a postgresql:// or mysql:// connection string with a host." });
+    res.status(400).json({ error: "Give the connection a name of up to 40 characters, and use a postgresql:// or mysql:// connection string with a host." });
     return;
   }
   try {
-    res.status(201).json(await addConnection(input.data.dialect, input.data.url));
+    res.status(201).json(await addConnection(input.data.name, input.data.dialect, input.data.url));
   } catch (error) {
     res.status(400).json({ error: error instanceof Error ? error.message : "Could not connect." });
+  }
+});
+
+app.patch("/api/connections/:id", (req, res) => {
+  const name = connectionName.safeParse(req.body?.name);
+  if (!name.success) {
+    res.status(400).json({ error: "Use a name of 1 to 40 characters." });
+    return;
+  }
+  try {
+    if (!renameConnection(req.params.id, name.data)) {
+      res.status(404).json({ error: "This connection does not exist." });
+      return;
+    }
+    res.json({ name: name.data });
+  } catch (error) {
+    if (!(error instanceof TargetError)) throw error;
+    res.status(409).json({ error: error.message });
   }
 });
 

@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { addConnection, errorMessage, getTargets, removeConnection, type Dialect, type Targets } from "@/lib/api";
+import { addConnection, errorMessage, getTargets, removeConnection, renameConnection, type Dialect, type Targets } from "@/lib/api";
 import { Icon } from "./icons";
+import { RenameDialog } from "./rename-dialog";
 
 const TYPES: Record<Dialect, { name: string; example: string }> = {
   postgres: { name: "PostgreSQL", example: "postgresql://user:password@host:5432/database" },
@@ -13,8 +14,10 @@ const TYPES: Record<Dialect, { name: string; example: string }> = {
 export function DatabaseSettings() {
   const [targets, setTargets] = useState<Targets | null>(null);
   const [dialect, setDialect] = useState<Dialect>("postgres");
+  const [name, setName] = useState("");
   const [url, setUrl] = useState("");
   const [saving, setSaving] = useState(false);
+  const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null);
   const [notice, setNotice] = useState({ text: "", error: false });
 
   const load = () => getTargets().then(setTargets, (e) => setNotice({ text: errorMessage(e), error: true }));
@@ -26,9 +29,10 @@ export function DatabaseSettings() {
     setSaving(true);
     setNotice({ text: "", error: false });
     try {
-      const { label } = await addConnection(dialect, url.trim());
-      setUrl(""); // the password is not kept in the page
-      setNotice({ text: `Connected and saved ${label}.`, error: false });
+      const saved = await addConnection(name.trim(), dialect, url.trim());
+      setUrl(""); // the connection string is not kept in the page
+      setName("");
+      setNotice({ text: `Connected and saved "${saved.name}".`, error: false });
       await load();
     } catch (e) {
       setNotice({ text: errorMessage(e), error: true });
@@ -57,7 +61,17 @@ export function DatabaseSettings() {
           void save();
         }}
       >
-        <label htmlFor="connection-url">Connection</label>
+        <label htmlFor="connection-name">Name</label>
+        <input
+          id="connection-name"
+          className="connection-name"
+          maxLength={40}
+          autoComplete="off"
+          placeholder="e.g. local-postgres, demo-db"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+        />
+        <label htmlFor="connection-url">Connection string</label>
         <div className="field-row">
           <select aria-label="Database type" value={dialect} onChange={(e) => setDialect(e.target.value as Dialect)}>
             {(Object.keys(TYPES) as Dialect[]).map((d) => <option key={d} value={d}>{TYPES[d].name}</option>)}
@@ -72,22 +86,26 @@ export function DatabaseSettings() {
             onChange={(e) => setUrl(e.target.value)}
           />
         </div>
-        <p className="muted">Checked before saving. Stored on the server in targets.config.json; the password is never shown again.</p>
+        <p className="muted">Checked before saving and stored on the server in targets.config.json. From then on only its name is shown, here and when exporting.</p>
         <div className="settings-actions">
-          <button className="button primary" disabled={saving || !url.trim()}>{saving ? "Connecting" : "Save connection"}</button>
+          <button className="button primary" disabled={saving || !url.trim() || !name.trim()}>{saving ? "Connecting" : "Save connection"}</button>
         </div>
       </form>
       {targets && targets.connections.length > 0 && (
         <ul className="connection-list">
           {targets.connections.map((c) => (
             <li key={c.id}>
+              <strong className="connection-title">{c.name}</strong>
               <span className="badge violet">{TYPES[c.dialect].name}</span>
-              <code title={c.label}>{c.label}</code>
-              <span className="muted">{c.projects.length ? `Used by ${c.projects.join(", ")}` : "Not used yet"}</span>
+              <code className="secret" aria-label="Connection string hidden">••••••••••••</code>
+              <span className="muted used-by" title={c.projects.join(", ")}>{c.projects.length ? `Used by ${c.projects.join(", ")}` : "Not used yet"}</span>
+              <button type="button" className="icon-button" aria-label={`Rename ${c.name}`} title="Rename" onClick={() => setRenaming({ id: c.id, name: c.name })}>
+                <Icon name="pen" />
+              </button>
               <button
                 type="button"
                 className="icon-button"
-                aria-label={`Remove ${c.label}`}
+                aria-label={`Remove ${c.name}`}
                 title={c.projects.length ? "Used by a project" : "Remove"}
                 disabled={c.projects.length > 0}
                 onClick={() => void remove(c.id)}
@@ -99,6 +117,22 @@ export function DatabaseSettings() {
         </ul>
       )}
       <p role="status" className={notice.error ? "error-text" : ""}>{notice.text}</p>
+      {renaming && (
+        <RenameDialog
+          kind="connection"
+          current={renaming.name}
+          validate={(n) =>
+            n.length > 40 ? "Use up to 40 characters."
+              : targets?.connections.some((c) => c.id !== renaming.id && c.name.toLowerCase() === n.toLowerCase()) ? "A connection with this name already exists."
+              : undefined}
+          onSave={async (n) => {
+            await renameConnection(renaming.id, n);
+            setRenaming(null);
+            await load();
+          }}
+          onClose={() => setRenaming(null)}
+        />
+      )}
     </section>
   );
 }

@@ -21,6 +21,7 @@ export function ExportDialog({ project, version, onClose }: Props) {
   const [targets, setTargets] = useState<Targets | null>(null);
   const [editing, setEditing] = useState(false);
   const [mode, setMode] = useState<"paste" | "reuse">("paste");
+  const [name, setName] = useState("");
   const [url, setUrl] = useState("");
   const [createDatabase, setCreateDatabase] = useState(true);
   const [connectionId, setConnectionId] = useState("");
@@ -47,11 +48,12 @@ export function ExportDialog({ project, version, onClose }: Props) {
     setError("");
     setWorking("saving");
     try {
-      const input: TargetInput = mode === "paste" ? { url: url.trim(), createDatabase } : { connectionId };
+      const input: TargetInput = mode === "paste" ? { name: name.trim(), url: url.trim(), createDatabase } : { connectionId };
       await setTarget(project, input);
       setTargets(await getTargets());
       setEditing(false);
-      setUrl(""); // the password is not kept in the page
+      setUrl(""); // the connection string is not kept in the page
+      setName("");
     } catch (e) {
       setError(errorMessage(e));
     } finally {
@@ -81,7 +83,8 @@ export function ExportDialog({ project, version, onClose }: Props) {
       {targets && !editing && current && (
         <div className="target-card">
           <span className="badge violet">{current.dialect ? DIALECTS[current.dialect] : "Database"}</span>
-          <code>{current.label}</code>
+          <strong className="target-name">{current.connectionName}</strong>
+          <code>{current.database}</code>
           <button type="button" className="text-button" onClick={() => setEditing(true)}>Change</button>
         </div>
       )}
@@ -102,10 +105,12 @@ export function ExportDialog({ project, version, onClose }: Props) {
           )}
           {mode === "paste" ? (
             <>
+              <label htmlFor="connection-name">Name</label>
+              <input id="connection-name" autoFocus maxLength={40} autoComplete="off" placeholder="e.g. local-postgres" value={name} onChange={(e) => setName(e.target.value)} />
               <label htmlFor="connection-url">Connection string</label>
               <input
                 id="connection-url"
-                autoFocus
+                type="password"
                 autoComplete="off"
                 spellCheck={false}
                 placeholder="postgresql://user:password@host:5432/database"
@@ -116,14 +121,14 @@ export function ExportDialog({ project, version, onClose }: Props) {
                 <input type="checkbox" checked={createDatabase} onChange={(e) => setCreateDatabase(e.target.checked)} />
                 Create a new database <code>{database}</code> on this server
               </label>
-              <p className="hint">PostgreSQL or MySQL. Saved on the server for this project; the password is never shown again.</p>
+              <p className="hint">PostgreSQL or MySQL. Saved on the server under this name; the string itself is never shown again.</p>
             </>
           ) : (
             <>
-              <label htmlFor="connection-id">Server</label>
+              <label htmlFor="connection-id">Connection</label>
               <select id="connection-id" value={connectionId} onChange={(e) => setConnectionId(e.target.value)}>
                 {targets.connections.map((c) => (
-                  <option key={c.id} value={c.id}>{c.label}{c.projects.length ? ` (used by ${c.projects.join(", ")})` : ""}</option>
+                  <option key={c.id} value={c.id}>{c.name} · {DIALECTS[c.dialect]}{c.projects.length ? ` (used by ${c.projects.join(", ")})` : ""}</option>
                 ))}
               </select>
               <p className="hint">Creates the database <code>{database}</code> on that server for this project.</p>
@@ -139,7 +144,7 @@ export function ExportDialog({ project, version, onClose }: Props) {
         {editing ? (
           <>
             {current && <button type="button" className="button" onClick={() => setEditing(false)}>Keep current</button>}
-            <button form="target-form" className="button primary" disabled={working !== null || (mode === "paste" ? !url.trim() : !connectionId)}>
+            <button form="target-form" className="button primary" disabled={working !== null || (mode === "paste" ? !url.trim() || !name.trim() : !connectionId)}>
               {working === "saving" ? "Connecting…" : "Save target"}
             </button>
           </>
