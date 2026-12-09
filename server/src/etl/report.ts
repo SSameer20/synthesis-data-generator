@@ -70,7 +70,7 @@ interface Column {
 
 /** A clean, sectioned PDF report of one export. */
 export function exportReport(job: ExportJob): Promise<Buffer> {
-  const doc = new PDFDocument({ size: "A4", margin: MARGIN, bufferPages: true, info: { Title: `Export report: ${job.name}`, Author: "Synthesis" } });
+  const doc = new PDFDocument({ size: "A4", margin: MARGIN, bufferPages: true, info: { Title: `Export report: ${job.name}`, } });
   const chunks: Buffer[] = [];
   doc.on("data", (c: Buffer) => chunks.push(c));
   const done = new Promise<Buffer>((resolve) => doc.on("end", () => resolve(Buffer.concat(chunks))));
@@ -149,7 +149,7 @@ export function exportReport(job: ExportJob): Promise<Buffer> {
   const loadMs = job.activity.filter((a) => a.tool === "run_queue" || a.tool === "retry_failed" || a.tool === "load_missing").reduce((a, x) => a + (x.durationMs ?? 0), 0);
 
   // Title block
-  doc.font("Helvetica").fontSize(9).fillColor(COLORS.accent).text("SYNTHESIS · ETL EXPORT REPORT", MARGIN, MARGIN);
+  doc.font("Helvetica").fontSize(9).fillColor(COLORS.accent).text("ETL REPORT", MARGIN, MARGIN);
   doc.moveDown(0.3);
   doc.font("Helvetica-Bold").fontSize(20).fillColor(COLORS.text).text(job.name, { width });
   doc.font("Helvetica").fontSize(10).fillColor(COLORS.muted).text(`${job.project} / ${job.version}  to  ${job.target.label} (${job.target.dialect === "postgres" ? "PostgreSQL" : "MySQL"})`);
@@ -257,6 +257,8 @@ export function exportReport(job: ExportJob): Promise<Buffer> {
   const range = doc.bufferedPageRange();
   for (let i = range.start; i < range.start + range.count; i++) {
     doc.switchToPage(i);
+    // Writing below the bottom margin would make pdfkit add a blank page.
+    doc.page.margins.bottom = 0;
     doc.font("Helvetica").fontSize(8).fillColor(COLORS.muted).text(`${job.name} · page ${i + 1} of ${range.count}`, MARGIN, doc.page.height - MARGIN + 10, { width, align: "right", lineBreak: false });
   }
   doc.end();
