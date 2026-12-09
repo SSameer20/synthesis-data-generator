@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
-import { errorMessage, filePage, getConversations, getFiles, renameConversation, renameProject, type Attachment, type ConversationSummary, type FileNode, type Status } from "@/lib/api";
+import { deleteConversation, deleteProject, errorMessage, filePage, getConversations, getFiles, renameConversation, renameProject, type Attachment, type ConversationSummary, type FileNode, type Status } from "@/lib/api";
+import { ConfirmDialog } from "./confirm-dialog";
 import { FileTree } from "./file-tree";
 import { Icon, Logo } from "./icons";
 import { InlineCode } from "./inline-code";
@@ -24,7 +25,7 @@ export interface Draft {
 interface Shell {
   projects: string[];
   refresh: () => Promise<void>;
-  /** Changes when a project is renamed, so an open chat can reload. */
+  /** Changes when a project is renamed or deleted, so an open chat can reload. */
   renames: number;
   /** Unsent messages by conversation id, kept while browsing other pages. */
   drafts: RefObject<Map<string, Draft>>;
@@ -52,6 +53,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [renaming, setRenaming] = useState<string | null>(null);
   const [renamingChat, setRenamingChat] = useState<ConversationSummary | null>(null);
   const [renames, setRenames] = useState(0);
+  const [deleting, setDeleting] = useState<{ kind: "chat"; chat: ConversationSummary } | { kind: "project"; project: string } | null>(null);
   const [collapsed, setCollapsed] = useState(false);
   const [open, setOpen] = useState({ chats: true, data: true });
   const drafts = useRef(new Map<string, Draft>());
@@ -112,6 +114,24 @@ export function AppShell({ children }: { children: ReactNode }) {
     void refresh();
   }
 
+  async function confirmDelete() {
+    if (!deleting) return;
+    if (deleting.kind === "chat") {
+      const { id } = deleting.chat;
+      await deleteConversation(id);
+      drafts.current.delete(id);
+      if (pathname === `/${id}`) router.replace("/");
+    } else {
+      const { project } = deleting;
+      await deleteProject(project);
+      for (const draft of drafts.current.values()) if (draft.project === project) draft.project = undefined;
+      setRenames(renames + 1);
+      if (selected === project || selected?.startsWith(`${project}/`)) router.replace("/");
+    }
+    setDeleting(null);
+    void refresh();
+  }
+
   return (
     <ShellContext value={{ projects, refresh, renames, drafts }}>
       <div className={`shell ${collapsed ? "collapsed" : ""}`}>
@@ -135,7 +155,10 @@ export function AppShell({ children }: { children: ReactNode }) {
                       <span className={`shape ${STATUS[c.status].shape}`} role="img" aria-label={STATUS[c.status].label} title={STATUS[c.status].label} />
                       <span className="ellipsis"><InlineCode text={c.title} /></span>
                     </Link>
-                    <button className="rename" title="Rename" aria-label={`Rename ${c.title}`} onClick={() => setRenamingChat(c)}><Icon name="pen" /></button>
+                    <span className="row-actions">
+                      <button title="Rename" aria-label={`Rename ${c.title}`} onClick={() => setRenamingChat(c)}><Icon name="pen" /></button>
+                      <button className="delete" title="Delete" aria-label={`Delete ${c.title}`} onClick={() => setDeleting({ kind: "chat", chat: c })}><Icon name="trash" /></button>
+                    </span>
                   </li>
                 ))}
                 {conversations?.length === 0 && <li className="hint">No chats yet.</li>}
@@ -145,7 +168,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             <SectionButton icon="data" title="Data" open={open.data} onClick={() => toggle("data")} />
             {open.data && (
               <div className="branch tree">
-                <FileTree nodes={files ?? []} selected={selected} onRename={setRenaming} />
+                <FileTree nodes={files ?? []} selected={selected} onRename={setRenaming} onDelete={(project) => setDeleting({ kind: "project", project })} />
                 {files?.length === 0 && <p className="hint">No datasets yet.</p>}
               </div>
             )}
@@ -167,6 +190,19 @@ export function AppShell({ children }: { children: ReactNode }) {
           validate={(name) => (name.length > MAX_CHAT_NAME ? `Use up to ${MAX_CHAT_NAME} characters.` : undefined)}
           onSave={(name) => saveChatName(renamingChat.id, name)}
           onClose={() => setRenamingChat(null)}
+        />
+      )}
+      {deleting && (
+        <ConfirmDialog
+          title={deleting.kind === "chat" ? "Delete chat" : "Delete project"}
+          message={
+            deleting.kind === "chat"
+              ? `"${deleting.chat.title}" will be removed. Its project and data stay.`
+              : `"${deleting.project}" and all its versions, data files and logs will be removed for good.`
+          }
+          action="Delete"
+          onConfirm={confirmDelete}
+          onClose={() => setDeleting(null)}
         />
       )}
     </ShellContext>

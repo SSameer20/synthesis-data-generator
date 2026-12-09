@@ -3,9 +3,9 @@ import express, { type NextFunction, type Request, type Response } from "express
 import * as z from "zod";
 import { askAssistant } from "./agent/agent.js";
 import { AttachmentError, extractFile, MAX_FILE_TEXT } from "./attachments.js";
-import { BusyError, getConversation, isBusy, listConversations, renameConversation, renameInConversations, sendMessage, type Conversation } from "./conversations.js";
+import { BusyError, deleteConversation, getConversation, isBusy, listConversations, renameConversation, renameInConversations, sendMessage, type Conversation } from "./conversations.js";
 import { listFiles, readCsvPage, resolveDataFile } from "./pipeline/files.js";
-import { isProjectName, projectExists, renameProject } from "./pipeline/storage.js";
+import { deleteProject, isProjectName, projectExists, renameProject } from "./pipeline/storage.js";
 import { getPublicSettings, isKeyRefused, saveSettings, settingsInput } from "./settings.js";
 
 const app = express();
@@ -64,6 +64,21 @@ app.patch("/api/conversations/:id", (req, res) => {
   }
   renameConversation(conversation, input.data.title);
   res.json({ title: conversation.title });
+});
+
+app.delete("/api/conversations/:id", (req, res) => {
+  const conversation = getConversation(req.params.id);
+  if (!conversation) {
+    res.status(404).json({ error: "This chat does not exist." });
+    return;
+  }
+  try {
+    deleteConversation(conversation);
+    res.status(204).end();
+  } catch (error) {
+    if (!(error instanceof BusyError)) throw error;
+    res.status(409).json({ error: error.message });
+  }
 });
 
 // The reply is written in the background: poll the conversation until its last message is not "running".
@@ -151,6 +166,21 @@ app.patch("/api/projects/:name", async (req, res) => {
   }
   renameInConversations(from, to);
   res.json({ name: to });
+});
+
+// Chats that used the project stay; their next message starts a new project.
+app.delete("/api/projects/:name", async (req, res) => {
+  const project = req.params.name;
+  if (!(await projectExists(project))) {
+    res.status(404).json({ error: "project not found" });
+    return;
+  }
+  if (isBusy(project)) {
+    res.status(409).json({ error: "This project is generating data. Delete it when that finishes." });
+    return;
+  }
+  await deleteProject(project);
+  res.status(204).end();
 });
 
 const PAGE_SIZE = 50;

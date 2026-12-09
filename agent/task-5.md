@@ -1,0 +1,5 @@
+- I want to add a delete feature that works just besigde the rename icon so on click delete the respective conversation or project.
+- Also while Agent creating project folder inside data try to give a relevent name that matches the request. instead of project-<random> use like example saas-dataset which is relevant to requested data
+- if agent is working prevent the input bar from sending any further request
+- Also Add agent can ask questions if needed for more clarification or whenever needed it sends [{question: <questions>, option 1, option2, option3, or option 4 for user input}] it can be any options from 1-4 and multipe questions just decided if required else no need.
+- render that questions very seamlessly on ui just on top of input bar and on select sends the options to server

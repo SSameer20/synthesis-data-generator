@@ -70,7 +70,7 @@ const dataset: Dataset = {
   ],
 };
 
-const plainIntake: Intake = { intent: "create", request: "rewritten", question: null, reply: null, showDiagram: false, mermaid: null, tables: [], removed: [] };
+const plainIntake: Intake = { intent: "create", request: "rewritten", questions: [], reply: null, showDiagram: false, mermaid: null, tables: [], removed: [] };
 
 function fakeLlm(overrides: { allowed?: boolean; failText?: boolean; intake?: Partial<Intake>; datasets?: Dataset[] } = {}) {
   let calls = 0;
@@ -79,6 +79,7 @@ function fakeLlm(overrides: { allowed?: boolean; failText?: boolean; intake?: Pa
     calls++;
     inputs.push(user);
     if (system.startsWith("Summarize")) return schema.parse({ summary: "short summary" });
+    if (system.startsWith("Name the folder")) return schema.parse({ name: "Test Dataset!" });
     if (system.startsWith("You prepare")) return schema.parse({ ...plainIntake, ...overrides.intake });
     if (user.includes("<request>")) return schema.parse({ allowed: overrides.allowed ?? true, reason: "test" });
     if (!user.startsWith("Table ")) return schema.parse(overrides.datasets?.shift() ?? dataset);
@@ -289,10 +290,12 @@ test("user columns are never dropped, and only optional ones may be empty", asyn
 
 test("clarification: stores the question, resumes with the answer, stops after two", async () => {
   const project = await createProject();
-  const asking = fakeLlm({ intake: { question: "What data?" }, datasets: [small(), small()] });
+  const asked = [{ question: "What data?", options: [" Users ", "Users", "", "Orders", "Shop", "Clinic", "Bank"] }, { question: " ", options: ["x"] }];
+  const asking = fakeLlm({ intake: { questions: asked }, datasets: [small(), small()] });
   const send = (prompt: string) => pipeline.runPipeline({ project, prompt }, asking.ask);
-  assert.deepEqual(await send("make data for jo@corp.com"), { question: "What data?" });
-  assert.deepEqual(await send("users"), { question: "What data?" });
+  const expected = { question: "What data?", questions: [{ question: "What data?", options: ["Users", "Orders", "Shop", "Clinic"] }] };
+  assert.deepEqual(await send("make data for jo@corp.com"), expected);
+  assert.deepEqual(await send("users"), expected);
   assert.ok(asking.inputs.at(-1)!.includes("make data for"));
   assert.ok("result" in (await send("whatever")));
   assert.deepEqual((await readState(project)).openRequests, []);
@@ -319,6 +322,27 @@ test("rename: unique ignoring case, valid names only", async () => {
   await assert.rejects(renameProject(b, "../x"));
   assert.equal(await projectExists("my shop"), true);
   assert.equal(await projectExists(a), false);
+});
+
+test("new projects are named after the request and never clash", async () => {
+  const { nameProject, fallbackName } = await import("../src/pipeline/naming.js");
+  assert.equal(await nameProject(fakeLlm().ask, "x"), "test-dataset");
+  assert.equal(await nameProject(async () => { throw new Error("down"); }, "Create a SaaS app with 500 users"), "saas-app-users-dataset");
+  assert.equal(fallbackName("!!!"), "");
+  assert.equal(await createProject("saas-dataset"), "saas-dataset");
+  assert.equal(await createProject("SaaS-Dataset"), "SaaS-Dataset-2");
+  assert.match(await createProject(""), /^project-/);
+});
+
+test("delete: chats and projects", async () => {
+  const { deleteProject } = await import("../src/pipeline/storage.js");
+  const { conversation } = await chat("users", fakeLlm({ datasets: [small()] }).ask);
+  assert.equal(conversation.project, "test-dataset" + (conversation.project.match(/-\d+$/)?.[0] ?? ""));
+  chats.deleteConversation(conversation);
+  assert.equal(chats.getConversation(conversation.id), undefined);
+  assert.equal(await projectExists(conversation.project), true);
+  await deleteProject(conversation.project);
+  assert.equal(await projectExists(conversation.project), false);
 });
 
 async function chat(text: string, ask: AskLlm, existing?: Parameters<typeof chats.sendMessage>[1], project?: string) {

@@ -10,6 +10,7 @@ interface Props {
   selected: string | null;
   /** Set on the top level only, where folders are projects. */
   onRename?: (project: string) => void;
+  onDelete?: (project: string) => void;
 }
 
 export function FileTree(props: Props) {
@@ -22,7 +23,7 @@ export function FileTree(props: Props) {
   );
 }
 
-function Folder({ node, selected, onRename }: Props & { node: FileNode }) {
+function Folder({ node, selected, onRename, onDelete }: Props & { node: FileNode }) {
   const [open, setOpen] = useState(false);
   // Open the folder when one of its files is selected from elsewhere, such as a run result.
   const [lastSelected, setLastSelected] = useState<string | null>(null);
@@ -39,8 +40,11 @@ function Folder({ node, selected, onRename }: Props & { node: FileNode }) {
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 12.5v-9h4l1.5 2H14v7z" /></svg>
           <span>{node.name}</span>
         </button>
-        {onRename && (
-          <button className="rename" title="Rename" aria-label={`Rename ${node.name}`} onClick={() => onRename(node.name)}><Icon name="pen" /></button>
+        {onRename && onDelete && (
+          <span className="row-actions">
+            <button title="Rename" aria-label={`Rename ${node.name}`} onClick={() => onRename(node.name)}><Icon name="pen" /></button>
+            <button className="delete" title="Delete" aria-label={`Delete ${node.name}`} onClick={() => onDelete(node.name)}><Icon name="trash" /></button>
+          </span>
         )}
       </div>
       {open && <FileTree nodes={node.children!} selected={selected} />}

@@ -3,7 +3,7 @@ import { compact, readConversation, saveConversation, type Conversation } from "
 import { schemaDiagram } from "./diagram.js";
 import { generateBatch, type Batch, type RunCache } from "./generator.js";
 import { guardrail, redactPii, RejectedError } from "./guardrail.js";
-import { intake, type Intake } from "./intake.js";
+import { intake, questionText, type Intake, type Question } from "./intake.js";
 import { askModel, type AskLlm } from "./llm.js";
 import { createLog, withLog, type Log, type LogEntry } from "./log.js";
 import { mergeTable, partName, removeParts } from "./merger.js";
@@ -115,7 +115,7 @@ function buildGraph({ project, ask, log, conversation, current, onStep, onAccept
     .addNode("understand", async ({ prompt }) => {
       onStep("intake");
       const result = await intake(withLog(ask, log, "intake"), conversation, [...conversation.openRequests, prompt], current);
-      log("intake", result.reply ? "Answered without data" : result.question ? "Clarification needed" : "Request rewritten", { ...result });
+      log("intake", result.questions.length ? "Clarification needed" : result.reply ? "Answered without data" : "Request rewritten", { ...result });
       return { intake: result };
     })
     .addNode("research", async ({ prompt, intake }) => {
@@ -189,7 +189,7 @@ function buildGraph({ project, ask, log, conversation, current, onStep, onAccept
     })
     .addEdge(START, "guardrail")
     .addEdge("guardrail", "understand")
-    .addConditionalEdges("understand", ({ intake }) => (intake.reply || intake.question ? END : "research"), ["research", END])
+    .addConditionalEdges("understand", ({ intake }) => (intake.reply || intake.questions.length ? END : "research"), ["research", END])
     .addEdge("research", "plan")
     .addConditionalEdges("plan", ({ batches }) => batches.map((b) => new Send("generator", b)), ["generator"])
     .addEdge("generator", "merger")
@@ -223,7 +223,7 @@ export async function runPipeline(
   { project, prompt, files = [], runId = "" }: RunInput,
   ask: AskLlm = askModel,
   { onStep = () => {}, onLog }: RunEvents = {},
-): Promise<{ question: string } | { reply: string; diagram?: string } | { result: RunResult; diagram?: string }> {
+): Promise<{ question: string; questions: Question[] } | { reply: string; diagram?: string } | { result: RunResult; diagram?: string }> {
   const log = createLog(project, runId, onLog);
   log("orchestrator", "Run started", { project });
   for (const file of files) log("orchestrator", "Attachment read", { tool: "extract_file", params: file });
@@ -240,7 +240,17 @@ export async function runPipeline(
     });
     const state = await graph.invoke({ prompt }, { maxConcurrency: PARALLEL_GENERATORS });
 
-    const { question, reply } = state.intake;
+    const { questions, reply } = state.intake;
+    if (questions.length) {
+      const question = questionText(questions);
+      await saveConversation(project, {
+        ...conversation,
+        openRequests: [...conversation.openRequests, state.prompt, `(questions asked: ${question})`],
+        questionsAsked: conversation.questionsAsked + 1,
+      });
+      log("orchestrator", "Waiting for user", { questions });
+      return { question, questions };
+    }
     if (reply) {
       const diagram = drawDiagram(log, state.intake, current);
       // Remembered, so "create it" works after a proposed design. An open request stays open.
@@ -254,15 +264,6 @@ export async function runPipeline(
       });
       log("orchestrator", "Run finished", { reply });
       return { reply, diagram };
-    }
-    if (question) {
-      await saveConversation(project, {
-        ...conversation,
-        openRequests: [...conversation.openRequests, state.prompt, `(question asked: ${question})`],
-        questionsAsked: conversation.questionsAsked + 1,
-      });
-      log("orchestrator", "Waiting for user", { question });
-      return { question };
     }
 
     const result: RunResult = {

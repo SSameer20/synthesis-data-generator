@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { access, mkdir, readFile, readdir, rename, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { datasetSchema, type Dataset } from "./schema.js";
 
@@ -29,10 +29,30 @@ export async function projectExists(project: unknown): Promise<boolean> {
   return isProjectName(project) && (await listProjects()).includes(project);
 }
 
-export async function createProject(): Promise<string> {
-  const project = `project-${randomUUID().slice(0, 8)}`;
-  await mkdir(projectDir(project), { recursive: true });
-  return project;
+/** Creates the folder. With a name, adds -2, -3 and so on when it is taken, ignoring case as macOS and Windows do. */
+export async function createProject(name?: string): Promise<string> {
+  if (!name || !isProjectName(name)) {
+    const project = `project-${randomUUID().slice(0, 8)}`;
+    await mkdir(projectDir(project), { recursive: true });
+    return project;
+  }
+  await mkdir(DATA_DIR, { recursive: true });
+  const taken = new Set((await listProjects()).map((p) => p.toLowerCase()));
+  for (let i = 1; ; i++) {
+    const project = i === 1 ? name : `${name.slice(0, 60)}-${i}`;
+    if (taken.has(project.toLowerCase())) continue;
+    try {
+      await mkdir(projectDir(project)); // not recursive, so a parallel request cannot get the same folder
+      return project;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    }
+  }
+}
+
+/** Removes the project folder with its data, logs and memory. */
+export async function deleteProject(project: string): Promise<void> {
+  await rm(projectDir(project), { recursive: true, force: true });
 }
 
 /** Renames the folder. Returns false if another project has that name, ignoring case as macOS and Windows do. */

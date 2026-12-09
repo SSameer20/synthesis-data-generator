@@ -9,6 +9,7 @@ import { Composer } from "./composer";
 import { Diagram } from "./diagram";
 import { Icon, Logo } from "./icons";
 import { InlineCode } from "./inline-code";
+import { QuestionPicker } from "./question-picker";
 
 const POLL_MS = 1000;
 
@@ -60,6 +61,9 @@ export function Chat({ id }: { id: string }) {
     void refresh();
   }
 
+  const decide = () => send({ text: "Decide for me and use sensible defaults.", attachments: [] });
+  const questions = last?.status === "needs_input" ? last.questions ?? [] : [];
+
   return (
     <section className="chat">
       <div className="chat-scroll">
@@ -69,17 +73,20 @@ export function Chat({ id }: { id: string }) {
             m.role === "user" ? (
               <UserBubble key={m.id} message={m} />
             ) : (
-              <Reply key={m.id} message={m} onDecide={m === last ? () => send({ text: "Decide for me and use sensible defaults.", attachments: [] }) : undefined} />
+              <Reply key={m.id} message={m} onDecide={m === last && questions.length === 0 ? decide : undefined} />
             ),
           )}
           <div ref={end} />
         </div>
       </div>
+      {questions.length > 0 && (
+        <QuestionPicker key={last!.id} questions={questions} disabled={running} onAnswer={(text) => send({ text, attachments: [] })} onDecide={decide} />
+      )}
       {conversation && (
         <Composer
           draftKey={id}
           disabled={running}
-          placeholder={last?.status === "needs_input" ? "Type your answer" : `Ask for a change to ${conversation.project}`}
+          placeholder={running ? "Synthesis is working. You can send when it finishes." : last?.status === "needs_input" ? "Type your answer" : `Ask for a change to ${conversation.project}`}
           onSend={send}
         />
       )}

@@ -10,6 +10,7 @@ const PATHS = {
   file: "M4 2h5l3 3v9H4zM9 2v3h3",
   pen: "M3 13l.7-3L11 2.7 13.3 5 6 12.3zM9.3 4.4l2.3 2.3",
   chevron: "m6 4 4 4-4 4",
+  trash: "M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5M7 7v4M9 7v4",
 };
 
 export function Icon({ name, className = "" }: { name: keyof typeof PATHS; className?: string }) {

@@ -71,6 +71,12 @@ export interface UserMessage {
   attachments: { name: string; size: number }[];
 }
 
+/** A clarifying question with answers to pick from. */
+export interface Question {
+  question: string;
+  options: string[];
+}
+
 export type Status = "running" | "needs_input" | "replied" | "done" | "partial" | "rejected" | "failed";
 
 export interface AssistantMessage {
@@ -82,6 +88,8 @@ export interface AssistantMessage {
   status: Status;
   step: "guardrail" | "intake" | "research" | "generate";
   text: string;
+  /** With needs_input: questions with answers to pick from. */
+  questions?: Question[];
   result?: RunResult;
   /** Mermaid code. */
   diagram?: string;
@@ -157,6 +165,8 @@ export const sendMessage = (message: MessageInput, id?: string) =>
 export const renameConversation = (id: string, title: string) =>
   sendJson<{ title: string }>("PATCH", `/api/conversations/${encodeURIComponent(id)}`, { title });
 
+export const deleteConversation = (id: string) => request<null>(`/api/conversations/${encodeURIComponent(id)}`, { method: "DELETE" });
+
 export const uploadAttachment = (file: File) =>
   request<Attachment>(`/api/attachments?${query({ name: file.name })}`, {
     method: "POST",
@@ -177,6 +187,9 @@ export async function getLogs(path: string, signal: AbortSignal): Promise<LogEnt
 
 export const renameProject = (project: string, name: string) =>
   sendJson<{ name: string }>("PATCH", `/api/projects/${encodeURIComponent(project)}`, { name });
+
+/** Deletes the project folder with all its versions. */
+export const deleteProject = (project: string) => request<null>(`/api/projects/${encodeURIComponent(project)}`, { method: "DELETE" });
 
 /** Page that shows a data file. */
 export const filePage = (path: string) => `/files/${path.split("/").map(encodeURIComponent).join("/")}`;

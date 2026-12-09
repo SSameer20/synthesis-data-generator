@@ -3,7 +3,9 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import path from "node:path";
 import { redactPii, RejectedError } from "./pipeline/guardrail.js";
 import { askModel, type AskLlm } from "./pipeline/llm.js";
+import type { Question } from "./pipeline/intake.js";
 import type { LogEntry } from "./pipeline/log.js";
+import { nameProject } from "./pipeline/naming.js";
 import { runPipeline, type RunResult, type Step } from "./pipeline/orchestrator.js";
 import { createProject, DATA_DIR, projectExists } from "./pipeline/storage.js";
 
@@ -43,6 +45,8 @@ export interface AssistantMessage {
   step: Step;
   /** A question, an answer or an error. */
   text: string;
+  /** With needs_input: questions with answers to pick from. */
+  questions?: Question[];
   result?: RunResult;
   /** Mermaid code. */
   diagram?: string;
@@ -105,6 +109,13 @@ export function renameConversation(conversation: Conversation, title: string) {
   save();
 }
 
+/** Removes a chat. Its project and data stay. */
+export function deleteConversation(conversation: Conversation) {
+  if (isRunning(conversation)) throw new BusyError("This chat is still working. Delete it when it finishes.");
+  conversations.delete(conversation.id);
+  save();
+}
+
 /** Keeps links working after a project is renamed. */
 export function renameInConversations(from: string, to: string) {
   for (const c of conversations.values()) {
@@ -122,7 +133,8 @@ export async function sendMessage(input: MessageInput, existing?: Conversation, 
   const text = redactPii(input.text);
   // Without a tag, follow-ups stay on the conversation's project and a new chat gets a new one.
   let project = input.project ?? existing?.project;
-  if (!project || !(await projectExists(project))) project = await createProject();
+  // A new project is named after the request, such as "saas-dataset".
+  if (!project || !(await projectExists(project))) project = await createProject(await nameProject(ask, text || files[0]?.name || ""));
 
   // No await from here until the run is registered, so two requests cannot both pass the check.
   if (isBusy(project) || (existing && isRunning(existing))) throw new BusyError();
@@ -148,8 +160,8 @@ export async function sendMessage(input: MessageInput, existing?: Conversation, 
 }
 
 export class BusyError extends Error {
-  constructor() {
-    super("This project is already generating data. Wait for it to finish.");
+  constructor(message = "This project is already generating data. Wait for it to finish.") {
+    super(message);
   }
 }
 
@@ -163,7 +175,7 @@ async function run(conversation: Conversation, reply: AssistantMessage, prompt: 
         save();
       },
     });
-    if ("question" in result) outcome = { status: "needs_input", text: result.question };
+    if ("questions" in result) outcome = { status: "needs_input", text: result.question, questions: result.questions };
     else if ("reply" in result) outcome = { status: "replied", text: result.reply, diagram: result.diagram };
     else outcome = { status: result.result.errors.length ? "partial" : "done", result: result.result, diagram: result.diagram };
   } catch (error) {

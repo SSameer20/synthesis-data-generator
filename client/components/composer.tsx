@@ -138,7 +138,8 @@ export function Composer({ draftKey, placeholder, disabled = false, onSend, hand
 
   return (
     <form
-      className="composer"
+      className={`composer ${disabled ? "locked" : ""}`}
+      aria-busy={disabled}
       onSubmit={(e) => {
         e.preventDefault();
         void send();
@@ -191,7 +192,9 @@ export function Composer({ draftKey, placeholder, disabled = false, onSend, hand
           onBlur={() => setMention(null)}
           onKeyDown={handleKey}
         />
-        <button className="round send" aria-label="Send" disabled={!canSend}><Icon name="send" /></button>
+        <button className="round send" aria-label={disabled ? "Wait for the reply to finish" : "Send"} title={disabled ? "Wait for the reply to finish" : undefined} disabled={!canSend}>
+          {disabled ? <span className="spinner" /> : <Icon name="send" />}
+        </button>
       </div>
     </form>
   );
