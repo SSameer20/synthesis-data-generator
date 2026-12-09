@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
-import { deleteConversation, deleteProject, errorMessage, filePage, getConversations, getFiles, getJobs, type ExportSummary, renameConversation, renameProject, type Attachment, type ConversationSummary, type FileNode, type Status } from "@/lib/api";
+import { deleteConversation, deleteProject, errorMessage, filePage, getConversations, getFiles, getJobs, renameExport, type ExportSummary, renameConversation, renameProject, type Attachment, type ConversationSummary, type FileNode, type Status } from "@/lib/api";
 import { ConfirmDialog } from "./confirm-dialog";
 import { ExportDialog } from "./export-dialog";
 import { FileTree } from "./file-tree";
@@ -20,11 +20,15 @@ const MAX_CHAT_NAME = 60;
 export interface Draft {
   text: string;
   project?: string;
+  /** Export jobs tagged with @. */
+  jobs?: { id: string; name: string }[];
   attachments: Attachment[];
 }
 
 interface Shell {
   projects: string[];
+  /** Export jobs, newest first, for @ tags. */
+  jobs: ExportSummary[];
   refresh: () => Promise<void>;
   /** Changes when a project is renamed or deleted, so an open chat can reload. */
   renames: number;
@@ -52,6 +56,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [conversations, setConversations] = useState<ConversationSummary[] | null>(null);
   const [error, setError] = useState("");
   const [renaming, setRenaming] = useState<string | null>(null);
+  const [renamingJob, setRenamingJob] = useState<ExportSummary | null>(null);
   const [renamingChat, setRenamingChat] = useState<ConversationSummary | null>(null);
   const [renames, setRenames] = useState(0);
   const [exporting, setExporting] = useState<{ project: string; version?: string } | null>(null);
@@ -143,7 +148,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   }
 
   return (
-    <ShellContext value={{ projects, refresh, renames, drafts }}>
+    <ShellContext value={{ projects, jobs: jobs ?? [], refresh, renames, drafts }}>
       <div className={`shell ${collapsed ? "collapsed" : ""}`}>
         <aside className="sidebar">
           <div className="brand">
@@ -190,11 +195,14 @@ export function AppShell({ children }: { children: ReactNode }) {
                   const href = `/exports/${j.id}`;
                   return (
                   <li key={j.id} className="tree-row">
-                    <Link href={href} className={pathname === href ? "active" : ""} aria-current={pathname === href ? "page" : undefined} title={`${j.project} ${j.version} → ${j.target.label} · ${STATUS[j.status].label}`}>
+                    <Link href={href} className={pathname === href ? "active" : ""} aria-current={pathname === href ? "page" : undefined} title={`${j.name} → ${j.target.label} · ${STATUS[j.status].label}`}>
                       <span className={`shape ${STATUS[j.status].shape}`} role="img" aria-label={STATUS[j.status].label} />
-                      <span className="ellipsis">{j.project} {j.version}</span>
+                      <span className="ellipsis">{j.name}</span>
                       <span className="job-kind">{j.target.database}</span>
                     </Link>
+                    <span className="row-actions">
+                      <button title="Rename" aria-label={`Rename ${j.name}`} onClick={() => setRenamingJob(j)}><Icon name="pen" /></button>
+                    </span>
                   </li>
                   );
                 })}
@@ -220,6 +228,20 @@ export function AppShell({ children }: { children: ReactNode }) {
           validate={(name) => (name.length > MAX_CHAT_NAME ? `Use up to ${MAX_CHAT_NAME} characters.` : undefined)}
           onSave={(name) => saveChatName(renamingChat.id, name)}
           onClose={() => setRenamingChat(null)}
+        />
+      )}
+      {renamingJob && (
+        <RenameDialog
+          kind="job"
+          current={renamingJob.name}
+          validate={(name) => (name.length > MAX_CHAT_NAME ? `Use up to ${MAX_CHAT_NAME} characters.` : undefined)}
+          onSave={async (name) => {
+            await renameExport(renamingJob.id, name);
+            setRenamingJob(null);
+            setRenames(renames + 1); // an open export page reloads
+            void refresh();
+          }}
+          onClose={() => setRenamingJob(null)}
         />
       )}
       {exporting && <ExportDialog project={exporting.project} version={exporting.version} onClose={() => setExporting(null)} />}

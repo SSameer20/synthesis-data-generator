@@ -25,7 +25,7 @@ export function NewChat() {
         <div className="hero">
           <Logo />
           <h1>What <em>data</em> do you need today?</h1>
-          <p>Describe the tables and roughly how many rows. Type @ to work on an existing project.</p>
+          <p>Describe the tables and roughly how many rows. Type @ to work on a project or ask about an export job.</p>
           <div className="cards">
             {EXAMPLES.map(({ title, text, prompt }) => (
               <button key={title} onClick={() => (prompt ? composer.current?.setText(prompt) : composer.current?.pickFiles())}>

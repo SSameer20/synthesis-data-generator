@@ -98,9 +98,10 @@ function UserBubble({ message }: { message: UserMessage }) {
   return (
     <article className="user-message" aria-label="You">
       <div className="bubble">
-        {(message.project || message.attachments.length > 0) && (
+        {(message.project || message.jobs?.length || message.attachments.length > 0) && (
           <div className="chips">
             {message.project && <span className="chip project">@{message.project}</span>}
+            {message.jobs?.map((j) => <Link key={j.id} href={`/exports/${j.id}`} className="chip job"><Icon name="jobs" />@{j.name}</Link>)}
             {message.attachments.map((a, i) => <span className="chip" key={i}><Icon name="file" />{a.name}</span>)}
           </div>
         )}

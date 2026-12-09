@@ -2,11 +2,12 @@ import { existsSync } from "node:fs";
 import express, { type NextFunction, type Request, type Response } from "express";
 import * as z from "zod";
 import { askAssistant } from "./agent/agent.js";
+import { redactPii } from "./pipeline/guardrail.js";
 import { AttachmentError, extractFile, MAX_FILE_TEXT } from "./attachments.js";
 import { BusyError, deleteConversation, getConversation, isBusy, listConversations, renameConversation, renameInConversations, sendMessage, type Conversation } from "./conversations.js";
 import { listFiles, readCsvPage, resolveDataFile } from "./pipeline/files.js";
 import { deleteProject, isProjectName, projectExists, renameProject } from "./pipeline/storage.js";
-import { ExportError, getExport, isExporting, listAllExports, listExports, removeExports, renameInExports, startExport } from "./etl/exports.js";
+import { ExportError, getExport, renameExport, isExporting, listAllExports, listExports, removeExports, renameInExports, startExport } from "./etl/exports.js";
 import { addConnection, connectionName, getPublicTargets, renameConnection, removeConnection, removeTarget, renameTarget, setTarget, TargetError, urlInput } from "./etl/targets.js";
 import { getPublicSettings, isKeyRefused, saveSettings, settingsInput } from "./settings.js";
 
@@ -31,12 +32,13 @@ const messageSchema = z
   .object({
     text: z.string().trim().max(10_000),
     project: z.string().optional(),
+    jobs: z.array(z.string().max(64)).max(3).default([]),
     attachments: z
       .array(z.object({ name: z.string().min(1).max(255), size: z.number(), text: z.string().max(MAX_FILE_TEXT) }))
       .max(MAX_FILES)
       .default([]),
   })
-  .refine((m) => m.text || m.attachments.length > 0);
+  .refine((m) => m.text || m.attachments.length > 0 || m.jobs.length > 0);
 
 app.get("/api/conversations", (_req, res) => {
   res.json(listConversations());
@@ -88,6 +90,10 @@ async function handleMessage(req: Request, res: Response, existing?: Conversatio
   const input = messageSchema.safeParse(req.body);
   if (!input.success) {
     res.status(400).json({ error: `Write a message of up to 10,000 characters, with at most ${MAX_FILES} files.` });
+    return;
+  }
+  if (input.data.jobs.some((id) => !getExport(id))) {
+    res.status(404).json({ error: "A tagged job does not exist." });
     return;
   }
   if (input.data.project !== undefined && !(await projectExists(input.data.project))) {
@@ -301,6 +307,19 @@ app.get("/api/projects/:name/exports", (req, res) => {
 // Every ETL export, newest first, for the jobs view.
 app.get("/api/jobs", (_req, res) => {
   res.json(listAllExports());
+});
+
+app.patch("/api/exports/:id", (req, res) => {
+  const name = titleSchema.safeParse({ title: req.body?.name });
+  if (!name.success) {
+    res.status(400).json({ error: "Use a name of 1 to 60 characters." });
+    return;
+  }
+  if (!renameExport(req.params.id, redactPii(name.data.title))) {
+    res.status(404).json({ error: "This export does not exist." });
+    return;
+  }
+  res.json({ name: getExport(req.params.id)!.name });
 });
 
 app.get("/api/exports/:id", (req, res) => {

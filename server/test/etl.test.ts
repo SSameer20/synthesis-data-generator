@@ -9,6 +9,15 @@ import type { Column, Dataset, Table } from "../src/pipeline/schema.js";
 const dir = await mkdtemp(path.join(tmpdir(), "etl-"));
 process.env.DATA_DIR = dir;
 process.env.TARGETS_CONFIG = path.join(dir, ".targets.json");
+// An export saved by an older version: no name yet, a masked URL as label.
+await writeFile(path.join(dir, "exports.json"), JSON.stringify([{
+  id: "job-1", project: "shop", version: "v1", status: "partial", startedAt: "2026-01-01T00:00:00Z", finishedAt: "2026-01-01T00:00:05Z",
+  target: { label: "postgresql://me:••••@db.example.com/shop", database: "shop", dialect: "postgres" },
+  tables: [{ name: "orders", sourceRows: 7, validRows: 4, loadedRows: 4, targetRows: 4, action: "create", status: "checked", issues: [] }],
+  batches: [{ id: "orders#1", table: "orders", rows: 4, firstRow: 1, lastRow: 4, tool: "run_queue", status: "split", attempts: 1, error: "connection reset" }],
+  issues: ["orders: 3 rows were left out."], activity: [{ time: "", agent: "sql", event: "x", tool: "inspect_target" }],
+}]));
+const exportsModule = await import("../src/etl/exports.js");
 const dialect = await import("../src/etl/dialect.js");
 const { readSource, checkSource } = await import("../src/etl/source.js");
 const { allowedTools, runEtl } = await import("../src/etl/etl-agent.js");
@@ -93,6 +102,35 @@ test("tool order: code allows only safe next steps", () => {
   const quality = [{ table: "t", expected: 2, target: 1, missing: [1], mismatched: [], extra: 0 }];
   assert.deepEqual(allowedTools({ ...loaded, quality }), ["load_missing", "add_relationships"]);
   assert.deepEqual(allowedTools({ ...loaded, quality, repairs: 2 }), ["add_relationships"]);
+});
+
+test("export jobs: named, renamed, and described for the chat without connection details", () => {
+  const job = exportsModule.getExport("job-1")!;
+  assert.deepEqual([job.name, job.target.label], ["shop v1", "shop"]);
+  assert.equal(exportsModule.renameExport("job-1", "Nightly shop load"), true);
+  const text = exportsModule.describeExport("job-1")!;
+  for (const part of ['Export job "Nightly shop load"', "database shop (postgres)", "- orders: 7, 4, 4, 4, create, checked", "orders#1 orders rows 1-4, 1 tries, split: connection reset", "3 rows were left out", "inspect_target"]) {
+    assert.ok(text.includes(part), part);
+  }
+  assert.doesNotMatch(text, /example\.com|:\/\//);
+});
+
+test("a tagged job goes into the chat as context and keeps its project", async () => {
+  const chats = await import("../src/conversations.js");
+  const inputs: string[] = [];
+  const ask = (async (schema: any, system: string, user: string) => {
+    inputs.push(user);
+    if (system.startsWith("You prepare")) {
+      return schema.parse({ intent: "chat", request: "", questions: [], reply: "Three orders rows were left out.", showDiagram: false, diagramKind: null, mermaid: null, tables: [], removed: [] });
+    }
+    return schema.parse({ allowed: true, reason: "ok" });
+  }) as any;
+  const conversation = await chats.sendMessage({ text: "", jobs: ["job-1"], attachments: [] }, undefined, ask);
+  while (chats.isRunning(conversation)) await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.equal(conversation.project, "shop");
+  assert.deepEqual((conversation.messages[0] as any).jobs, [{ id: "job-1", name: "Nightly shop load" }]);
+  assert.ok(inputs.some((i) => i.includes("Explain how this export went") && i.includes("orders#1")));
+  assert.equal((conversation.messages[1] as any).text, "Three orders rows were left out.");
 });
 
 test("names and masking", () => {

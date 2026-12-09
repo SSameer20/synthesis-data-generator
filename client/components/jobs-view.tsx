@@ -52,7 +52,7 @@ export function JobsView() {
       <header className="export-head">
         <div>
           <h1>Jobs</h1>
-          <p className="muted">Every ETL export, with its batches, retries, quality checks and agent steps.</p>
+          <p className="muted">Every ETL export, with its batches, retries, quality checks and agent steps. Type @ and a job name in a chat to ask about it.</p>
         </div>
       </header>
       {error && <p className="notice error">{error}</p>}
@@ -68,7 +68,8 @@ export function JobsView() {
         <tbody>
           {shown.map((j) => (
             <tr key={j.id}>
-              <td><Link className="job-link" href={`/exports/${j.id}`}>{j.project} {j.version}</Link></td>
+              <td><Link className="job-link" href={`/exports/${j.id}`}>{j.name}</Link>
+                {j.name !== `${j.project} ${j.version}` && <span className="muted job-sub">{j.project} {j.version}</span>}</td>
               <td className="job-cell"><span className="muted ellipsis" title={j.target.label}>{j.target.database}</span></td>
               <td>
                 <span className={`badge ${STATUS[j.status].badge}`}>{STATUS[j.status].label}</span>

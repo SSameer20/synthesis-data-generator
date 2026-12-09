@@ -68,6 +68,8 @@ export interface UserMessage {
   time: string;
   text: string;
   project?: string;
+  /** Export jobs tagged with @. */
+  jobs?: { id: string; name: string }[];
   attachments: { name: string; size: number }[];
 }
 
@@ -120,6 +122,8 @@ export interface Attachment {
 export interface MessageInput {
   text: string;
   project?: string;
+  /** Export job ids tagged with @, sent as context. */
+  jobs?: string[];
   attachments: Attachment[];
 }
 
@@ -240,6 +244,7 @@ export const getJobs = () => request<ExportSummary[]>("/api/jobs");
 
 export interface ExportJob {
   id: string;
+  name: string;
   project: string;
   version: string;
   target: { label: string; database: string; dialect: Dialect };
@@ -268,6 +273,8 @@ export const setTarget = (project: string, input: TargetInput) =>
 /** Without a version, exports the latest one. */
 export const startExport = (project: string, version?: string) =>
   sendJson<ExportJob>("POST", `/api/projects/${encodeURIComponent(project)}/exports`, version ? { version } : {});
+
+export const renameExport = (id: string, name: string) => sendJson<{ name: string }>("PATCH", `/api/exports/${encodeURIComponent(id)}`, { name });
 
 export const getExport = (id: string) => request<ExportJob>(`/api/exports/${encodeURIComponent(id)}`);
 

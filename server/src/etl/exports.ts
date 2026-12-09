@@ -28,6 +28,8 @@ export interface ExportActivity {
 export interface ExportJob {
   /** Also the run id in the project's logs.jsonl. */
   id: string;
+  /** Shown in Jobs and in @ tags. Defaults to "<project> <version>". */
+  name: string;
   project: string;
   version: string;
   target: { label: string; database: string; dialect: string };
@@ -49,6 +51,7 @@ const jobs = new Map<string, ExportJob>();
 if (existsSync(FILE)) {
   for (const job of JSON.parse(readFileSync(FILE, "utf8")) as ExportJob[]) {
     job.batches ??= []; // saved before batches were tracked
+    job.name ??= `${job.project} ${job.version}`; // saved before jobs had names
     if (job.target.label.includes("://")) job.target.label = job.target.database; // saved before connections had names
     if (job.status === "running") Object.assign(job, { status: "failed", error: "The server restarted during this export. Start it again.", finishedAt: new Date().toISOString() });
     jobs.set(job.id, job);
@@ -114,6 +117,7 @@ export async function startExport(project: string, version: string | undefined, 
   if (isExporting(project)) throw new ExportError("This project is already exporting. Wait for it to finish.", 409);
   const job: ExportJob = {
     id: randomUUID(),
+    name: `${project} ${chosen}`,
     project,
     version: chosen,
     target: { label: target.label, database: target.database, dialect: target.dialect },
@@ -192,3 +196,31 @@ export const listAllExports = () =>
       failedBatches: batches.filter((b) => b.status === "failed").length,
       retriedBatches: batches.filter((b) => b.attempts > 1 || b.parent).length,
     }));
+
+export function renameExport(id: string, name: string): boolean {
+  const job = jobs.get(id);
+  if (!job) return false;
+  job.name = name;
+  save();
+  return true;
+}
+
+const MAX_CONTEXT_BATCHES = 10;
+
+/** A tagged job as text for the agents: what was loaded where, what went wrong. No connection strings. */
+export function describeExport(id: string): string | undefined {
+  const job = jobs.get(id);
+  if (!job) return undefined;
+  const took = job.finishedAt ? `${Math.round((Date.parse(job.finishedAt) - Date.parse(job.startedAt)) / 1000)} s` : "still running";
+  const problems = job.batches.filter((b) => b.status === "failed" || b.status === "split" || b.attempts > 1);
+  const tools = [...new Set(job.activity.flatMap((a) => (a.tool && a.tool !== "insert_batch" ? [`${a.tool}${a.error ? " (failed)" : ""}`] : [])))];
+  return [
+    `Export job "${job.name}": project ${job.project} ${job.version} into database ${job.target.database} (${job.target.dialect}). Status ${job.status}${job.step ? `, now at ${job.step}` : ""}. Started ${job.startedAt}, took ${took}.`,
+    job.error && `Error: ${job.error}`,
+    job.tables.length > 0 && `Tables (source rows, valid, loaded, in target, schema action, check):\n${job.tables.map((t) => `- ${t.name}: ${t.sourceRows}, ${t.validRows}, ${t.loadedRows}, ${t.targetRows ?? "?"}, ${t.action ?? "?"}, ${t.status}`).join("\n")}`,
+    `Batches: ${job.batches.length} (${job.batches.filter((b) => b.status === "done").length} done, ${job.batches.filter((b) => b.status === "failed").length} failed, ${job.batches.filter((b) => b.status === "split").length} split for retry).`,
+    problems.length > 0 && `Batches that failed or were retried:\n${problems.slice(0, MAX_CONTEXT_BATCHES).map((b) => `- ${b.id} ${b.table} rows ${b.firstRow}-${b.lastRow}, ${b.attempts} tries, ${b.status}${b.error ? `: ${b.error}` : ""}`).join("\n")}${problems.length > MAX_CONTEXT_BATCHES ? `\n(${problems.length - MAX_CONTEXT_BATCHES} more)` : ""}`,
+    job.issues.length > 0 && `Issues:\n${job.issues.map((i) => `- ${i}`).join("\n")}`,
+    tools.length > 0 && `Agent steps in order: ${tools.join(" > ")}`,
+  ].filter(Boolean).join("\n");
+}

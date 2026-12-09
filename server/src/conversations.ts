@@ -7,6 +7,7 @@ import type { Question } from "./pipeline/intake.js";
 import type { LogEntry } from "./pipeline/log.js";
 import { nameProject } from "./pipeline/naming.js";
 import { runPipeline, type RunResult, type Step } from "./pipeline/orchestrator.js";
+import { describeExport, getExport } from "./etl/exports.js";
 import { createProject, DATA_DIR, projectExists } from "./pipeline/storage.js";
 
 /** One LLM or tool call, shown as activity under a reply. Full details are in the project's logs.jsonl. */
@@ -30,6 +31,8 @@ interface UserMessage {
   text: string;
   /** Project tagged with @. */
   project?: string;
+  /** Export jobs tagged with @, as context. */
+  jobs?: { id: string; name: string }[];
   attachments: { name: string; size: number }[];
 }
 
@@ -66,6 +69,8 @@ export interface Conversation {
 export interface MessageInput {
   text: string;
   project?: string;
+  /** Export job ids tagged with @. */
+  jobs?: string[];
   attachments: { name: string; size: number; text: string }[];
 }
 
@@ -132,7 +137,12 @@ export async function sendMessage(input: MessageInput, existing?: Conversation, 
   const files = attachments.map(({ name, size }) => ({ name: redactPii(name), size }));
   const text = redactPii(input.text);
   // Without a tag, follow-ups stay on the conversation's project and a new chat gets a new one.
-  let project = input.project ?? existing?.project;
+  const jobs = (input.jobs ?? []).flatMap((id) => {
+    const job = getExport(id);
+    return job ? [job] : [];
+  });
+  // A new chat about a job stays on the job's project instead of creating an empty one.
+  let project = input.project ?? existing?.project ?? jobs[0]?.project;
   // A new project is named after the request, such as "saas-dataset".
   if (!project || !(await projectExists(project))) project = await createProject(await nameProject(ask, text || files[0]?.name || ""));
 
@@ -141,20 +151,24 @@ export async function sendMessage(input: MessageInput, existing?: Conversation, 
   const time = new Date().toISOString();
   const conversation: Conversation = existing ?? {
     id: randomUUID(),
-    title: (text || files[0].name).replace(/\s+/g, " ").slice(0, 60),
+    title: (text || files[0]?.name || jobs[0].name).replace(/\s+/g, " ").slice(0, 60),
     project,
     createdAt: time,
     updatedAt: time,
     messages: [],
   };
   const reply: AssistantMessage = { id: randomUUID(), role: "assistant", time, project, status: "running", step: "guardrail", text: "", activity: [] };
-  conversation.messages.push({ id: randomUUID(), role: "user", time, text, project: input.project, attachments: files }, reply);
+  conversation.messages.push({ id: randomUUID(), role: "user", time, text, project: input.project, ...(jobs.length && { jobs: jobs.map((j) => ({ id: j.id, name: redactPii(j.name) })) }), attachments: files }, reply);
   conversation.project = project;
   conversation.updatedAt = time;
   conversations.set(conversation.id, conversation);
   save();
 
-  const prompt = [input.text || "Create a dataset from the attached files.", ...attachments.map((a) => `Attached file "${a.name}":\n${a.text}`)].join("\n\n");
+  const prompt = [
+    input.text || (jobs.length ? "Explain how this export went." : "Create a dataset from the attached files."),
+    ...jobs.map((j) => `Tagged ${describeExport(j.id)}`),
+    ...attachments.map((a) => `Attached file "${a.name}":\n${a.text}`),
+  ].join("\n\n");
   void run(conversation, reply, prompt, files, ask);
   return conversation;
 }

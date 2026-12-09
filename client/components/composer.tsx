@@ -2,12 +2,23 @@
 
 import { useEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { errorMessage, uploadAttachment, type MessageInput } from "@/lib/api";
+import { formatTime } from "@/lib/format";
 import { useShell, type Draft } from "./app-shell";
 import { Icon } from "./icons";
 
 const FILE_TYPES = ".json,.csv,.xlsx,.txt,.pdf";
 const MAX_FILES = 5;
 const MAX_MATCHES = 8;
+const MAX_JOBS = 3;
+
+interface Mention {
+  kind: "project" | "job";
+  key: string;
+  label: string;
+  /** Project name or job id. */
+  value: string;
+  detail?: string;
+}
 
 export interface ComposerHandle {
   setText: (text: string) => void;
@@ -25,7 +36,7 @@ interface Props {
 
 /** The message box. Typing @ opens the project list; + adds files. */
 export function Composer({ draftKey, placeholder, disabled = false, onSend, handle }: Props) {
-  const { projects, drafts, renames } = useShell();
+  const { projects, jobs, drafts, renames } = useShell();
   const [draft, setDraftState] = useState<Draft>(() => drafts.current.get(draftKey) ?? { text: "", attachments: [] });
   const [mention, setMention] = useState<{ start: number; end: number; query: string } | null>(null);
   const [highlighted, setHighlighted] = useState(0);
@@ -64,7 +75,16 @@ export function Composer({ draftKey, placeholder, disabled = false, onSend, hand
     };
   });
 
-  const matches = mention ? projects.filter((p) => p.toLowerCase().includes(mention.query.toLowerCase())).slice(0, MAX_MATCHES) : [];
+  // Projects first, then export jobs; both are tagged with @.
+  const query = mention?.query.toLowerCase() ?? "";
+  const matches: Mention[] = mention
+    ? [
+        ...projects.filter((p) => p.toLowerCase().includes(query)).map((p): Mention => ({ kind: "project", key: `p:${p}`, label: p, value: p })),
+        ...jobs
+          .filter((j) => j.name.toLowerCase().includes(query) && !draft.jobs?.some((t) => t.id === j.id))
+          .map((j): Mention => ({ kind: "job", key: `j:${j.id}`, label: j.name, value: j.id, detail: `${j.status} · ${formatTime(j.startedAt)}` })),
+      ].slice(0, MAX_MATCHES)
+    : [];
 
   /** Looks for "@word" just before the cursor. An @ inside a word, as in an email, does not count. */
   function updateMention(box: HTMLTextAreaElement) {
@@ -75,8 +95,10 @@ export function Composer({ draftKey, placeholder, disabled = false, onSend, hand
     setHighlighted(0);
   }
 
-  function tag(project: string) {
-    setDraft({ project, text: draft.text.slice(0, mention!.start) + draft.text.slice(mention!.end) });
+  function tag(item: Mention) {
+    const text = draft.text.slice(0, mention!.start) + draft.text.slice(mention!.end);
+    if (item.kind === "project") setDraft({ project: item.value, text });
+    else setDraft({ jobs: [...(draft.jobs ?? []), { id: item.value, name: item.label }].slice(-MAX_JOBS), text });
     setMention(null);
     input.current?.focus();
   }
@@ -97,15 +119,15 @@ export function Composer({ draftKey, placeholder, disabled = false, onSend, hand
     }
   }
 
-  const canSend = !disabled && !busy && (draft.text.trim() !== "" || draft.attachments.length > 0);
+  const canSend = !disabled && !busy && (draft.text.trim() !== "" || draft.attachments.length > 0 || (draft.jobs?.length ?? 0) > 0);
 
   async function send() {
     if (!canSend) return;
     setError("");
     setBusy("sending");
     try {
-      await onSend(draft);
-      setDraft({ text: "", project: undefined, attachments: [] });
+      await onSend({ text: draft.text, project: draft.project, jobs: draft.jobs?.map((j) => j.id), attachments: draft.attachments });
+      setDraft({ text: "", project: undefined, jobs: undefined, attachments: [] });
       setMention(null);
     } catch (e) {
       setError(errorMessage(e));
@@ -146,24 +168,30 @@ export function Composer({ draftKey, placeholder, disabled = false, onSend, hand
       }}
     >
       {mention && (matches.length > 0 || mention.query === "") && (
-        <ul className="mentions" id="mentions" role="listbox" aria-label="Projects">
-          {matches.map((p, i) => (
+        <ul className="mentions" id="mentions" role="listbox" aria-label="Projects and jobs">
+          {matches.map((m, i) => (
             // Mouse down, not click, so the text box keeps its focus.
-            <li key={p} id={`mention-${i}`} role="option" aria-selected={i === highlighted} onMouseEnter={() => setHighlighted(i)} onMouseDown={(e) => { e.preventDefault(); tag(p); }}>
-              <Icon name="data" /><span className="ellipsis">{p}</span>
+            <li key={m.key} id={`mention-${i}`} role="option" aria-selected={i === highlighted} onMouseEnter={() => setHighlighted(i)} onMouseDown={(e) => { e.preventDefault(); tag(m); }}>
+              <Icon name={m.kind === "project" ? "data" : "jobs"} /><span className="ellipsis">{m.label}</span>
+              {m.detail && <span className="mention-detail">{m.detail}</span>}
             </li>
           ))}
-          {matches.length === 0 && <li className="hint">No projects yet.</li>}
+          {matches.length === 0 && <li className="hint">No projects or jobs yet.</li>}
         </ul>
       )}
       {error && <p className="error-text composer-error" role="alert">{error}</p>}
-      {(draft.project || draft.attachments.length > 0) && (
+      {(draft.project || draft.jobs?.length || draft.attachments.length > 0) && (
         <div className="chips">
           {draft.project && (
             <span className="chip project">@{draft.project}
               <button type="button" aria-label={`Remove ${draft.project}`} onClick={() => setDraft({ project: undefined })}><Icon name="close" /></button>
             </span>
           )}
+          {draft.jobs?.map((j) => (
+            <span className="chip job" key={j.id}><Icon name="jobs" />@{j.name}
+              <button type="button" aria-label={`Remove ${j.name}`} onClick={() => setDraft({ jobs: draft.jobs!.filter((t) => t.id !== j.id) })}><Icon name="close" /></button>
+            </span>
+          ))}
           {draft.attachments.map((a, i) => (
             <span className="chip" key={i}><Icon name="file" />{a.name}{a.truncated && <span className="muted">(only the first part fits)</span>}
               <button type="button" aria-label={`Remove ${a.name}`} onClick={() => setDraft({ attachments: draft.attachments.filter((_, j) => j !== i) })}><Icon name="close" /></button>

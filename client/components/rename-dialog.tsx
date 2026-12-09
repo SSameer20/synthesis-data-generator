@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { errorMessage } from "@/lib/api";
 
 interface Props {
-  kind: "project" | "chat" | "connection";
+  kind: "project" | "chat" | "connection" | "job";
   current: string;
   /** Returns what is wrong with a name, if anything. */
   validate: (name: string) => string | undefined;

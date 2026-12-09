@@ -2,12 +2,14 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
-import { errorMessage, filePage, getExport, startExport, type ExportJob, type ExportTable } from "@/lib/api";
+import { errorMessage, filePage, getExport, renameExport, startExport, type ExportJob, type ExportTable } from "@/lib/api";
 import { formatTime } from "@/lib/format";
 import { ActivityList } from "./activity-list";
 import { BatchTable } from "./batch-table";
 import { useRouter } from "next/navigation";
+import { useShell } from "./app-shell";
 import { Icon } from "./icons";
+import { RenameDialog } from "./rename-dialog";
 
 const POLL_MS = 1000;
 
@@ -47,6 +49,8 @@ export function ExportView({ id }: { id: string }) {
   const [job, setJob] = useState<ExportJob | null>(null);
   const [error, setError] = useState("");
   const [restarting, setRestarting] = useState(false);
+  const [renaming, setRenaming] = useState(false);
+  const { refresh, renames } = useShell();
 
   const load = useCallback(async () => {
     try {
@@ -59,7 +63,7 @@ export function ExportView({ id }: { id: string }) {
 
   useEffect(() => {
     void load();
-  }, [load]);
+  }, [load, renames]);
 
   const running = job?.status === "running";
   useEffect(() => {
@@ -90,7 +94,11 @@ export function ExportView({ id }: { id: string }) {
       <header className="export-head">
         <div>
           <p className="crumbs"><Link href="/jobs">Jobs</Link> / Export</p>
-          <h1>Export {job.project} <span className="muted">/ {job.version}</span></h1>
+          <h1>
+            {job.name}
+            <button className="icon-button inline-rename" aria-label={`Rename ${job.name}`} title="Rename" onClick={() => setRenaming(true)}><Icon name="pen" /></button>
+          </h1>
+          <p className="muted">{job.project} / {job.version}</p>
           <p className="muted"><Icon name="database" /> <code>{job.target.label}</code></p>
         </div>
         <span className={`badge ${STATUS[job.status].badge}`}>{STATUS[job.status].label}</span>
@@ -138,6 +146,21 @@ export function ExportView({ id }: { id: string }) {
       <BatchTable batches={job.batches} />
 
       <ActivityList activity={job.activity} open={running} logHref={filePage(`${job.project}/logs.jsonl`)} durationMs={job.finishedAt ? Date.parse(job.finishedAt) - Date.parse(job.startedAt) : undefined} />
+
+      {renaming && (
+        <RenameDialog
+          kind="job"
+          current={job.name}
+          validate={(n) => (n.length > 60 ? "Use up to 60 characters." : undefined)}
+          onSave={async (n) => {
+            await renameExport(job.id, n);
+            setRenaming(false);
+            await load();
+            void refresh();
+          }}
+          onClose={() => setRenaming(false)}
+        />
+      )}
 
       <footer className="export-foot">
         <time className="muted" dateTime={job.startedAt}>Started {formatTime(job.startedAt)}</time>

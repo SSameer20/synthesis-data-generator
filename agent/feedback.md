@@ -124,3 +124,8 @@
 - **Export dialog, export page and jobs show "name / database"**, never the URL. Older exports that stored a masked URL show just the database.
 - **Connections saved before names existed are called "Connection 1", "Connection 2"**, and can be renamed from Settings.
 - **The same string cannot be saved twice**; the error names the existing connection.
+
+## Job tags and names
+- **@ lists projects, then export jobs** (with status and start time, as default names can repeat). A tagged job is a chip; up to 3 per message. Its details go into the prompt as text, like an attached file: tables with source/valid/loaded/target counts, failed or retried batches (first 10) with errors, issues and agent steps. Connection strings are never included.
+- **Questions about a tagged job are chat**: intake answers from the details in up to 5 sentences and creates nothing. A message with only a tag asks "Explain how this export went."
+- **Jobs have names** (default `<project> <version>`), renamed from the sidebar or the export page.
