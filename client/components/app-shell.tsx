@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
-import { deleteConversation, deleteProject, errorMessage, filePage, getConversations, getFiles, getJobs, renameExport, type ExportSummary, renameConversation, renameProject, type Attachment, type ConversationSummary, type FileNode, type Status } from "@/lib/api";
+import { deleteConversation, deleteProject, errorMessage, filePage, projectPage, getConversations, getFiles, getJobs, renameExport, type ExportSummary, renameConversation, renameProject, type Attachment, type ConversationSummary, type FileNode, type Status } from "@/lib/api";
 import { ConfirmDialog } from "./confirm-dialog";
 import { ExportDialog } from "./export-dialog";
 import { FileTree } from "./file-tree";
@@ -34,6 +34,12 @@ interface Shell {
   renames: number;
   /** Unsent messages by conversation id, kept while browsing other pages. */
   drafts: RefObject<Map<string, Draft>>;
+  /** Project dialogs, shared by the sidebar and the project page. */
+  projectActions: {
+    rename: (project: string) => void;
+    export: (project: string, version?: string) => void;
+    remove: (project: string) => void;
+  };
 }
 
 const ShellContext = createContext<Shell | null>(null);
@@ -126,6 +132,8 @@ export function AppShell({ children }: { children: ReactNode }) {
     for (const draft of drafts.current.values()) if (draft.project === from) draft.project = to;
     setRenames(renames + 1);
     if (selected?.startsWith(`${from}/`)) router.replace(filePage(to + selected.slice(from.length)));
+    const page = projectPage(from);
+    if (pathname === page || pathname.startsWith(`${page}/`)) router.replace(projectPage(to) + pathname.slice(page.length));
     void refresh();
   }
 
@@ -141,14 +149,24 @@ export function AppShell({ children }: { children: ReactNode }) {
       await deleteProject(project);
       for (const draft of drafts.current.values()) if (draft.project === project) draft.project = undefined;
       setRenames(renames + 1);
-      if (selected === project || selected?.startsWith(`${project}/`)) router.replace("/");
+      const page = projectPage(project);
+      if (selected === project || selected?.startsWith(`${project}/`) || pathname === page || pathname.startsWith(`${page}/`)) router.replace("/");
     }
     setDeleting(null);
     void refresh();
   }
 
   return (
-    <ShellContext value={{ projects, jobs: jobs ?? [], refresh, renames, drafts }}>
+    <ShellContext
+      value={{
+        projects, jobs: jobs ?? [], refresh, renames, drafts,
+        projectActions: {
+          rename: setRenaming,
+          export: (project, version) => setExporting({ project, version }),
+          remove: (project) => setDeleting({ kind: "project", project }),
+        },
+      }}
+    >
       <div className={`shell ${collapsed ? "collapsed" : ""}`}>
         <aside className="sidebar">
           <div className="brand">

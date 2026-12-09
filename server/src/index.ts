@@ -5,6 +5,7 @@ import { askAssistant } from "./agent/agent.js";
 import { redactPii } from "./pipeline/guardrail.js";
 import { AttachmentError, extractFile, MAX_FILE_TEXT } from "./attachments.js";
 import { BusyError, deleteConversation, getConversation, isBusy, listConversations, renameConversation, renameInConversations, sendMessage, type Conversation } from "./conversations.js";
+import { getProjectDetail, getVersion } from "./projects.js";
 import { listFiles, readCsvPage, resolveDataFile } from "./pipeline/files.js";
 import { deleteProject, isProjectName, projectExists, renameProject } from "./pipeline/storage.js";
 import { ExportError, getExport, renameExport, isExporting, listAllExports, listExports, removeExports, renameInExports, startExport } from "./etl/exports.js";
@@ -151,6 +152,24 @@ app.put("/api/settings", async (req, res) => {
   }
   saveSettings(input.data);
   res.json(getPublicSettings());
+});
+
+app.get("/api/projects/:name", async (req, res) => {
+  if (!(await projectExists(req.params.name))) {
+    res.status(404).json({ error: "This project does not exist." });
+    return;
+  }
+  res.json(await getProjectDetail(req.params.name));
+});
+
+app.get("/api/projects/:name/versions/:version", async (req, res) => {
+  const { name, version } = req.params;
+  const summary = /^v\d+$/.test(version) && (await projectExists(name)) ? await getVersion(name, version) : undefined;
+  if (!summary) {
+    res.status(404).json({ error: "This version does not exist." });
+    return;
+  }
+  res.json(summary);
 });
 
 app.patch("/api/projects/:name", async (req, res) => {

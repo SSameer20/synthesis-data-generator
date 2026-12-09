@@ -1,0 +1,3 @@
+- When I click on any data folder open a screen `/project/<projectid>` where it has detailed view of the project folder like showing the different table cards, with name and rows.
+- `/project/<projectid>` page has right small 3 dots button which drop down options like rename, export, data
+- Data section in the project folder and where it shows versions list and each version expands on click screen has `/project/<projectid>/data/<version>`

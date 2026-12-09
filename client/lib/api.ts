@@ -284,5 +284,39 @@ export function toDatabaseName(project: string): string {
   return /^[a-z]/.test(name) ? name : `db_${name}`.slice(0, 60);
 }
 
+export interface TableSummary {
+  name: string;
+  description: string;
+  columns: number;
+  rows: number | null;
+  primaryKey: string[];
+  references: string[];
+}
+
+export interface VersionSummary {
+  version: string;
+  createdAt: string;
+  tables: TableSummary[];
+  rows: number;
+}
+
+export interface ProjectDetail {
+  name: string;
+  latestVersion: string | null;
+  tables: TableSummary[];
+  versions: VersionSummary[];
+  target: { label: string; database: string; dialect: Dialect } | null;
+  exports: { id: string; name: string; version: string; status: ExportStatus; startedAt: string }[];
+  exportCount: number;
+}
+
+export const getProject = (name: string) => request<ProjectDetail>(`/api/projects/${encodeURIComponent(name)}`);
+
+export const getVersionSummary = (name: string, version: string) =>
+  request<VersionSummary>(`/api/projects/${encodeURIComponent(name)}/versions/${encodeURIComponent(version)}`);
+
+/** The project page, or one of its versions. */
+export const projectPage = (name: string, version?: string) => `/project/${encodeURIComponent(name)}${version ? `/data/${version}` : ""}`;
+
 /** Page that shows a data file. */
 export const filePage = (path: string) => `/files/${path.split("/").map(encodeURIComponent).join("/")}`;

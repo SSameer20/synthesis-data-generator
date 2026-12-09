@@ -77,10 +77,11 @@ export button -> ETL agent (tool loop) -> SQL agent: inspect_target -> plan_sche
 - `PATCH /api/exports/:id` `{ name }`: rename an export job (default `<project> <version>`).
 - Messages take `jobs: [id]` (at most 3): export jobs tagged with @. Their details (tables, counts, failed or retried batches, issues, agent steps; never connection strings) are added to the prompt like attached files, and intake answers questions about them as chat. A new chat with only a job tag stays on that job's project.
 - `GET /api/jobs`: every ETL export, newest first, with row and batch counts. Details, including every insert batch with tries, retries (split batches) and errors, are in `GET /api/exports/:id`.
+- `GET /api/projects/:name`: project page data: latest tables (rows counted from the CSVs, cached by file time), versions newest first, target, last 5 exports. `GET /api/projects/:name/versions/:version`: one version's tables.
 - `GET /api/files`: data folder as a tree.
 - `GET /api/files/table?path=&page=&search=`: 50 parsed CSV rows.
 - `GET /api/files/raw?path=`: the file itself.
 
 ## Dashboard (`client/`)
 
-`/` new chat, `/<conversation-id>` chat, `/files/<path>` CSV, schema or log view, `/jobs` all exports, `/exports/<id>` an export with its batches, `/settings`. Export buttons on project rows (latest version) and version folders open the target dialog. Sidebar: chats with status marks, recent exports (Jobs), data folder tree. Light theme only. No auth; demo only.
+`/` new chat, `/<conversation-id>` chat, `/files/<path>` CSV, schema or log view, `/project/<name>` project tables, versions and exports (⋯ menu: rename, export, data, delete), `/project/<name>/data/<version>` one version, `/jobs` all exports, `/exports/<id>` an export with its batches, `/settings`. Export buttons on project rows (latest version) and version folders open the target dialog. Sidebar: chats with status marks, recent exports (Jobs), data folder tree. Light theme only. No auth; demo only.

@@ -129,3 +129,10 @@
 - **@ lists projects, then export jobs** (with status and start time, as default names can repeat). A tagged job is a chip; up to 3 per message. Its details go into the prompt as text, like an attached file: tables with source/valid/loaded/target counts, failed or retried batches (first 10) with errors, issues and agent steps. Connection strings are never included.
 - **Questions about a tagged job are chat**: intake answers from the details in up to 5 sentences and creates nothing. A message with only a tag asks "Explain how this export went."
 - **Jobs have names** (default `<project> <version>`), renamed from the sidebar or the export page.
+
+# Task 9: decision log
+
+- **Project and version folders in the sidebar are links** to `/project/<name>` and `/project/<name>/data/<version>`; the chevron next to them still opens the file tree.
+- **Project page:** table cards of the latest version (rows, columns, key, the tables it points to, description; a card opens the CSV), a Data section with every version (opens its page, export button), and the last 5 exports. The ⋯ menu has Rename, Export latest version, Data (scrolls there) and Delete; the dialogs are the sidebar's, so both stay in step, and a rename moves the page to the new address.
+- **Rows are counted from the CSV files**, not taken from the schema, so a partial run shows what was really written. Counting skips line breaks inside quotes and is cached by file time.
+- **Version page:** the same cards for that version, its CSV downloads, and a ⋯ menu with Export this version, Open schema and Download schema.json.

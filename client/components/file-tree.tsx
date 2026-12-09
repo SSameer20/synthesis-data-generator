@@ -1,8 +1,9 @@
 "use client";
 
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { useState } from "react";
-import { filePage, type FileNode } from "@/lib/api";
+import { filePage, projectPage, type FileNode } from "@/lib/api";
 import { Icon } from "./icons";
 
 interface Props {
@@ -26,7 +27,12 @@ export function FileTree(props: Props) {
 }
 
 function Folder({ node, selected, onRename, onDelete, onExport }: Props & { node: FileNode }) {
+  const pathname = usePathname();
   const [open, setOpen] = useState(false);
+  // Projects and their version folders have their own pages; other folders only open.
+  const [project, version] = node.path.split("/");
+  const href = !node.path.includes("/") ? projectPage(project) : /^v\d+$/.test(version ?? "") && node.path.split("/").length === 2 ? projectPage(project, version) : null;
+  const active = href !== null && pathname === href;
   // Open the folder when one of its files is selected from elsewhere, such as a run result.
   const [lastSelected, setLastSelected] = useState<string | null>(null);
   if (selected !== lastSelected) {
@@ -37,11 +43,23 @@ function Folder({ node, selected, onRename, onDelete, onExport }: Props & { node
   return (
     <>
       <div className="tree-row">
-        <button className="tree-item" aria-expanded={open} onClick={() => setOpen(!open)}>
-          <svg className="chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="m6 4 4 4-4 4" /></svg>
-          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 12.5v-9h4l1.5 2H14v7z" /></svg>
-          <span>{node.name}</span>
-        </button>
+        {href ? (
+          <>
+            <button className="tree-toggle" aria-expanded={open} aria-label={`${open ? "Close" : "Open"} ${node.name}`} onClick={() => setOpen(!open)}>
+              <svg className="chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="m6 4 4 4-4 4" /></svg>
+            </button>
+            <Link className={`tree-item with-toggle ${active ? "active" : ""}`} aria-current={active ? "page" : undefined} href={href} onClick={() => setOpen(true)}>
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 12.5v-9h4l1.5 2H14v7z" /></svg>
+              <span>{node.name}</span>
+            </Link>
+          </>
+        ) : (
+          <button className="tree-item" aria-expanded={open} onClick={() => setOpen(!open)}>
+            <svg className="chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="m6 4 4 4-4 4" /></svg>
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 12.5v-9h4l1.5 2H14v7z" /></svg>
+            <span>{node.name}</span>
+          </button>
+        )}
         {!onRename && onExport && /^[^/]+\/v\d+$/.test(node.path) && (
           <span className="row-actions">
             <button title="Export this version" aria-label={`Export ${node.path}`} onClick={() => onExport(node.path.split("/")[0], node.name)}><Icon name="export" /></button>

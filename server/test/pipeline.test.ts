@@ -424,3 +424,19 @@ test("diagrams: drawn from the real schema, or kept as proposed and remembered",
   const arch = await pipeline.runPipeline({ project, prompt: "how does it work" }, fakeLlm({ intake: { intent: "architecture", mermaid: "block-beta\n  columns 3\n  a[\"App\"]" } }).ask);
   assert.ok("diagram" in arch && arch.diagram?.startsWith("block-beta"));
 });
+
+test("project page: versions newest first, rows counted from the CSV files", async () => {
+  const { getProjectDetail } = await import("../src/projects.js");
+  const { writeFile } = await import("node:fs/promises");
+  const project = await createProject("counted");
+  const one = await createVersion(small(), project);
+  await createVersion(small(), project);
+  // A quoted line break is part of a cell, not a new row; no final line break.
+  await writeFile(path.join(dir, project, one, "user.csv"), 'id,name\n1,"two\nlines"\n2,"say ""hi"""\n3,x');
+  const detail = await getProjectDetail(project);
+  assert.deepEqual(detail.versions.map((v) => v.version), ["v2", "v1"]);
+  assert.equal(detail.latestVersion, "v2");
+  const v1 = detail.versions[1].tables.find((t) => t.name === "user")!;
+  assert.equal(v1.rows, 3);
+  assert.equal(detail.versions[0].tables[0].rows, null); // no CSV written yet
+});
