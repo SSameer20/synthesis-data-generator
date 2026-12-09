@@ -185,6 +185,17 @@ input, select, textarea { padding: 7px 10px; background: var(--bg); border: 1px 
 .provider .badge { margin-left: auto; }
 .settings #api-key { display: block; width: 100%; margin: 8px 0; }
 .settings-actions { display: flex; gap: 8px; margin-top: 16px; }
+.settings-page { height: 100%; overflow: auto; }
+.settings-page .page { height: auto; }
+.settings h2 { margin: 0 0 4px; font-size: 20px; font-weight: 500; }
+.settings.databases { padding-top: 0; }
+.databases .field-row { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 8px; margin: 8px 0; }
+.databases select, .databases #connection-url { width: 100%; margin: 0; }
+.databases #connection-url { font-family: ui-monospace, monospace; font-size: 13px; }
+.connection-list { display: grid; gap: 8px; margin: 18px 0 0; }
+.connection-list li { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; }
+.connection-list code { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.connection-list .muted { font-size: 12px; white-space: nowrap; }
 
 .spinner { width: 12px; height: 12px; border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.8s linear infinite; }
 @keyframes spin { to { rotate: 1turn; } }

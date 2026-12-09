@@ -110,7 +110,10 @@ const url = process.env.PG_TEST_URL;
 test("live Postgres: lost writes, failing batches, bad rows and a changed schema are all handled", { skip: !url && "PG_TEST_URL not set" }, async () => {
   const project = `etltest-${process.pid}`;
   await writeVersion(project, "v1", dataset, { users: usersCsv, orders: ordersCsv });
-  const target = await targets.setTarget(project, { url: url!, createDatabase: true });
+  await assert.rejects(targets.addConnection("mysql", url!), /not a mysql/);
+  const saved = await targets.addConnection("postgres", url!);
+  assert.deepEqual(targets.getPublicTargets().connections.map((c) => c.id), [saved.id]);
+  const target = await targets.setTarget(project, { connectionId: saved.id });
   assert.equal(target.database, `etltest_${process.pid}`);
   const db = await connect(target.url, 4);
   const asked: string[][] = [];

@@ -7,7 +7,7 @@ import { BusyError, deleteConversation, getConversation, isBusy, listConversatio
 import { listFiles, readCsvPage, resolveDataFile } from "./pipeline/files.js";
 import { deleteProject, isProjectName, projectExists, renameProject } from "./pipeline/storage.js";
 import { ExportError, getExport, isExporting, listExports, removeExports, renameInExports, startExport } from "./etl/exports.js";
-import { getPublicTargets, removeConnection, removeTarget, renameTarget, setTarget, TargetError, urlInput } from "./etl/targets.js";
+import { addConnection, getPublicTargets, removeConnection, removeTarget, renameTarget, setTarget, TargetError, urlInput } from "./etl/targets.js";
 import { getPublicSettings, isKeyRefused, saveSettings, settingsInput } from "./settings.js";
 
 const app = express();
@@ -226,6 +226,21 @@ app.put("/api/projects/:name/target", async (req, res) => {
 app.delete("/api/projects/:name/target", (req, res) => {
   removeTarget(req.params.name);
   res.status(204).end();
+});
+
+const connectionSchema = z.object({ dialect: z.enum(["postgres", "mysql"]), url: urlInput });
+
+app.post("/api/connections", async (req, res) => {
+  const input = connectionSchema.safeParse(req.body);
+  if (!input.success) {
+    res.status(400).json({ error: "Use a postgresql:// or mysql:// connection string with a host." });
+    return;
+  }
+  try {
+    res.status(201).json(await addConnection(input.data.dialect, input.data.url));
+  } catch (error) {
+    res.status(400).json({ error: error instanceof Error ? error.message : "Could not connect." });
+  }
 });
 
 app.delete("/api/connections/:id", (req, res) => {

@@ -229,6 +229,10 @@ export interface ExportJob {
   activity: Activity[];
 }
 
+export const addConnection = (dialect: Dialect, url: string) => sendJson<{ id: string; label: string }>("POST", "/api/connections", { dialect, url });
+
+export const removeConnection = (id: string) => request<null>(`/api/connections/${encodeURIComponent(id)}`, { method: "DELETE" });
+
 export const getTargets = () => request<Targets>("/api/targets");
 
 export const setTarget = (project: string, input: TargetInput) =>

@@ -165,6 +165,22 @@ export function renameTarget(from: string, to: string) {
   write(store);
 }
 
+/** Saves a server from Settings, after checking that it answers. Projects then reuse it from the export dialog. */
+export async function addConnection(dialect: Dialect, url: string): Promise<{ id: string; label: string }> {
+  if (dialectOf(url) !== dialect) throw new TargetError(`This is not a ${dialect === "postgres" ? "postgresql://" : "mysql://"} connection string.`);
+  // Postgres needs some database to connect to; MySQL none.
+  const db = await connect(dialect === "postgres" ? withDatabase(url, databaseOf(url) || "postgres") : url);
+  await db.close();
+  const store = read();
+  let connection = store.connections.find((c) => c.url === url);
+  if (!connection) {
+    connection = { id: randomUUID(), url, addedAt: new Date().toISOString() };
+    store.connections.push(connection);
+    write(store);
+  }
+  return { id: connection.id, label: maskUrl(url) };
+}
+
 /** A connection is removed only when no project uses it. */
 export function removeConnection(id: string): boolean {
   const store = read();
