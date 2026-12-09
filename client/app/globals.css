@@ -325,7 +325,6 @@ dialog p { min-height: 21px; margin-top: 6px; font-size: 13px; }
 .export-tables code { font-size: 12px; }
 .batch-error { display: block; margin-top: 4px; font-size: 12px; }
 .jobs-table .job-cell { display: grid; max-width: 360px; }
-.jobs-table .job-cell a { color: var(--accent); font-weight: 500; }
+.jobs-table .job-link { color: var(--accent); font-weight: 500; }
 .job-step { display: block; margin-top: 4px; font-size: 12px; }
-.job-request { margin: 0 0 16px; padding: 10px 14px; border-left: 3px solid var(--accent); background: var(--side); border-radius: 0 8px 8px 0; white-space: pre-wrap; }
 .export-head a { color: var(--accent); }

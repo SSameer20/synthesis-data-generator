@@ -228,22 +228,6 @@ export interface BatchInfo {
   parent?: string;
 }
 
-export interface GenerationRun {
-  id: string;
-  conversationId: string;
-  title: string;
-  project: string;
-  version?: string;
-  status: Status;
-  step: AssistantMessage["step"];
-  startedAt: string;
-  finishedAt?: string;
-  rows: number;
-  batches: number;
-  failedBatches: number;
-  tokens: number;
-}
-
 export interface ExportSummary extends Omit<ExportJob, "tables" | "batches" | "activity"> {
   rows: number;
   totalRows: number;
@@ -252,23 +236,7 @@ export interface ExportSummary extends Omit<ExportJob, "tables" | "batches" | "a
   retriedBatches: number;
 }
 
-export interface Jobs {
-  generations: GenerationRun[];
-  exports: ExportSummary[];
-}
-
-export const getJobs = () => request<Jobs>("/api/jobs");
-
-export interface GenerationDetail extends GenerationRun {
-  request: string;
-  text: string;
-  result?: RunResult;
-  activity: Activity[];
-  /** One entry per generator batch, from the project's log. */
-  batchList: { file: string; firstRow: number; rows: number; columns: string; durationMs?: number; error?: string }[];
-}
-
-export const getGenerationJob = (id: string) => request<GenerationDetail>(`/api/jobs/${encodeURIComponent(id)}`);
+export const getJobs = () => request<ExportSummary[]>("/api/jobs");
 
 export interface ExportJob {
   id: string;

@@ -114,6 +114,6 @@
 - **Supported:** PostgreSQL (tested live, including injected lost writes and failing batches) and MySQL (SQL generation unit-tested only; no MySQL server here).
 
 ## Jobs view
-- **One place for every run:** sidebar "Jobs" lists the latest 6 (generation and ETL, status shapes as for chats) and links to `/jobs`, which lists all with filters (type, running, failed or partial), rows, batches and duration.
-- **Batch detail where it happens:** an export page lists every insert batch with step (load, retry, repair), row range, tries, time and error; a failed batch shows as "split for retry" with its smaller batches. A generation page lists every generator batch from `logs.jsonl` (the chat merges them per file) plus merges and agent steps.
+- **Jobs is only about ETL exports** (generation runs stay in their chats). Sidebar "Jobs" lists the latest 6 exports and links to `/jobs`: all exports with filters (running, failed or with issues), rows, batches and duration.
+- **Batch detail on each export page:** every insert batch with step (load, retry, repair), row range, tries, time and error; a failed batch shows as "split for retry" with its smaller batches.
 - **Export batches are saved at most every 300 ms**, since single-row retries can produce hundreds of updates.

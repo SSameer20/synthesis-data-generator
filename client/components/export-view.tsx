@@ -89,7 +89,7 @@ export function ExportView({ id }: { id: string }) {
     <section className="page export">
       <header className="export-head">
         <div>
-          <p className="crumbs"><Link href="/jobs">Jobs</Link> / ETL export</p>
+          <p className="crumbs"><Link href="/jobs">Jobs</Link> / Export</p>
           <h1>Export {job.project} <span className="muted">/ {job.version}</span></h1>
           <p className="muted"><Icon name="database" /> <code>{job.target.label}</code></p>
         </div>

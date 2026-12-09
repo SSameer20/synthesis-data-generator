@@ -74,11 +74,11 @@ export button -> ETL agent (tool loop) -> SQL agent: inspect_target -> plan_sche
 - `POST /api/connections` `{ dialect, url }`: save a server from Settings after a test connection (the type must match the URL). `DELETE /api/connections/:id`: only when no project uses it.
 - `GET /api/targets`: saved connections and project targets, without passwords. `PUT /api/projects/:name/target` `{ url, createDatabase }` or `{ connectionId }`: test, create the database if asked, save. `DELETE` to remove.
 - `POST /api/projects/:name/exports` `{ version? }`: start the ETL agent (latest version without one). `GET /api/exports/:id`: poll until not `running` (`done`, `partial`, `failed`). `GET /api/projects/:name/exports`: history.
-- `GET /api/jobs`: every generation run (from chats) and export, newest first, with row and batch counts. `GET /api/jobs/:id`: one generation run with its activity and every generator batch (read from `logs.jsonl`). Export details, including every insert batch with tries, retries (split batches) and errors, are in `GET /api/exports/:id`.
+- `GET /api/jobs`: every ETL export, newest first, with row and batch counts. Details, including every insert batch with tries, retries (split batches) and errors, are in `GET /api/exports/:id`.
 - `GET /api/files`: data folder as a tree.
 - `GET /api/files/table?path=&page=&search=`: 50 parsed CSV rows.
 - `GET /api/files/raw?path=`: the file itself.
 
 ## Dashboard (`client/`)
 
-`/` new chat, `/<conversation-id>` chat, `/files/<path>` CSV, schema or log view, `/jobs` all runs, `/jobs/<id>` a generation run, `/exports/<id>` an export with its batches, `/settings`. Export buttons on project rows (latest version) and version folders open the target dialog. Sidebar: chats with status marks, recent jobs, data folder tree. Light theme only. No auth; demo only.
+`/` new chat, `/<conversation-id>` chat, `/files/<path>` CSV, schema or log view, `/jobs` all exports, `/exports/<id>` an export with its batches, `/settings`. Export buttons on project rows (latest version) and version folders open the target dialog. Sidebar: chats with status marks, recent exports (Jobs), data folder tree. Light theme only. No auth; demo only.

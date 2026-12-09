@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
-import { deleteConversation, deleteProject, errorMessage, filePage, getConversations, getFiles, getJobs, type Jobs, renameConversation, renameProject, type Attachment, type ConversationSummary, type FileNode, type Status } from "@/lib/api";
+import { deleteConversation, deleteProject, errorMessage, filePage, getConversations, getFiles, getJobs, type ExportSummary, renameConversation, renameProject, type Attachment, type ConversationSummary, type FileNode, type Status } from "@/lib/api";
 import { ConfirmDialog } from "./confirm-dialog";
 import { ExportDialog } from "./export-dialog";
 import { FileTree } from "./file-tree";
@@ -57,7 +57,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [exporting, setExporting] = useState<{ project: string; version?: string } | null>(null);
   const [deleting, setDeleting] = useState<{ kind: "chat"; chat: ConversationSummary } | { kind: "project"; project: string } | null>(null);
   const [collapsed, setCollapsed] = useState(false);
-  const [jobs, setJobs] = useState<Jobs | null>(null);
+  const [jobs, setJobs] = useState<ExportSummary[] | null>(null);
   const [open, setOpen] = useState({ chats: true, jobs: true, data: true });
   const drafts = useRef(new Map<string, Draft>());
 
@@ -78,7 +78,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   }, [refresh]);
 
   // Keep the status marks live, also for chats that are not open.
-  const running = (conversations?.some((c) => c.status === "running") || jobs?.exports.some((j) => j.status === "running")) ?? false;
+  const running = (conversations?.some((c) => c.status === "running") || jobs?.some((j) => j.status === "running")) ?? false;
   // A new export starts from a dialog, so look again when the page changes.
   useEffect(() => {
     void refresh();
@@ -97,7 +97,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const projects = files?.map((f) => f.name) ?? [];
   const selected = pathname.startsWith("/files/") ? pathname.slice(7).split("/").map(decodeURIComponent).join("/") : null;
 
-  const recentJobs = jobs ? jobList(jobs).slice(0, RECENT_JOBS) : [];
+  const recentJobs = jobs?.slice(0, RECENT_JOBS) ?? [];
 
   function toggle(section: "chats" | "jobs" | "data") {
     setOpen({ ...open, [section]: collapsed || !open[section] });
@@ -178,16 +178,19 @@ export function AppShell({ children }: { children: ReactNode }) {
             <SectionButton icon="jobs" title="Jobs" open={open.jobs} onClick={() => toggle("jobs")} />
             {open.jobs && (
               <ul className="branch chats jobs-branch">
-                {recentJobs.map((j) => (
+                {recentJobs.map((j) => {
+                  const href = `/exports/${j.id}`;
+                  return (
                   <li key={j.id} className="tree-row">
-                    <Link href={j.href} className={pathname === j.href ? "active" : ""} aria-current={pathname === j.href ? "page" : undefined} title={`${j.label} · ${STATUS[j.status].label}`}>
+                    <Link href={href} className={pathname === href ? "active" : ""} aria-current={pathname === href ? "page" : undefined} title={`${j.project} ${j.version} → ${j.target.label} · ${STATUS[j.status].label}`}>
                       <span className={`shape ${STATUS[j.status].shape}`} role="img" aria-label={STATUS[j.status].label} />
-                      <span className="ellipsis">{j.label}</span>
-                      <span className="job-kind">{j.kind === "export" ? "ETL" : "Gen"}</span>
+                      <span className="ellipsis">{j.project} {j.version}</span>
+                      <span className="job-kind">{j.target.database}</span>
                     </Link>
                   </li>
-                ))}
-                {jobs && recentJobs.length === 0 && <li className="hint">No jobs yet.</li>}
+                  );
+                })}
+                {jobs && recentJobs.length === 0 && <li className="hint">No exports yet.</li>}
                 <li><Link href="/jobs" className={`all-jobs ${pathname === "/jobs" ? "active" : ""}`}>All jobs</Link></li>
               </ul>
             )}
@@ -238,23 +241,6 @@ export function AppShell({ children }: { children: ReactNode }) {
 }
 
 const RECENT_JOBS = 6;
-
-export interface JobRow {
-  id: string;
-  kind: "generate" | "export";
-  label: string;
-  status: Status;
-  href: string;
-  startedAt: string;
-}
-
-/** Generation runs and exports in one list, newest first. */
-export function jobList(jobs: Jobs): JobRow[] {
-  return [
-    ...jobs.generations.map((g): JobRow => ({ id: g.id, kind: "generate", label: g.version ? `${g.project} ${g.version}` : g.title, status: g.status, href: `/jobs/${g.id}`, startedAt: g.startedAt })),
-    ...jobs.exports.map((e): JobRow => ({ id: e.id, kind: "export", label: `${e.project} ${e.version} → ${e.target.database}`, status: e.status, href: `/exports/${e.id}`, startedAt: e.startedAt })),
-  ].sort((a, b) => b.startedAt.localeCompare(a.startedAt));
-}
 
 function SectionButton({ icon, title, open, onClick }: { icon: "chat" | "jobs" | "data"; title: string; open: boolean; onClick: () => void }) {
   return (

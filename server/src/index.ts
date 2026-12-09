@@ -3,7 +3,7 @@ import express, { type NextFunction, type Request, type Response } from "express
 import * as z from "zod";
 import { askAssistant } from "./agent/agent.js";
 import { AttachmentError, extractFile, MAX_FILE_TEXT } from "./attachments.js";
-import { BusyError, deleteConversation, getConversation, isBusy, getRun, listConversations, listRuns, renameConversation, renameInConversations, sendMessage, type Conversation } from "./conversations.js";
+import { BusyError, deleteConversation, getConversation, isBusy, listConversations, renameConversation, renameInConversations, sendMessage, type Conversation } from "./conversations.js";
 import { listFiles, readCsvPage, resolveDataFile } from "./pipeline/files.js";
 import { deleteProject, isProjectName, projectExists, renameProject } from "./pipeline/storage.js";
 import { ExportError, getExport, isExporting, listAllExports, listExports, removeExports, renameInExports, startExport } from "./etl/exports.js";
@@ -280,18 +280,9 @@ app.get("/api/projects/:name/exports", (req, res) => {
   res.json(listExports(req.params.name));
 });
 
-// All runs in one list: data generation (from chats) and exports.
+// Every ETL export, newest first, for the jobs view.
 app.get("/api/jobs", (_req, res) => {
-  res.json({ generations: listRuns(), exports: listAllExports() });
-});
-
-app.get("/api/jobs/:id", async (req, res) => {
-  const run = await getRun(req.params.id);
-  if (!run) {
-    res.status(404).json({ error: "This job does not exist." });
-    return;
-  }
-  res.json(run);
+  res.json(listAllExports());
 });
 
 app.get("/api/exports/:id", (req, res) => {
