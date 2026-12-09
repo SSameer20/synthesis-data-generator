@@ -2,6 +2,19 @@
 
 import { useEffect, useId, useState, type CSSProperties } from "react";
 
+/**
+ * Mermaid's block diagram layout calls JSON.stringify on d3 selections, which reach <html> through
+ * `_parents`. React keeps circular fiber links on <html> when it hydrates the whole document, so the
+ * call throws and block diagrams fail. React reads those keys by name, so hiding them from
+ * JSON.stringify by making them non-enumerable changes nothing else.
+ */
+function hideReactKeysFromJson() {
+  const root = document.documentElement as unknown as Record<string, unknown>;
+  for (const key of Object.keys(root)) {
+    if (key.startsWith("__react")) Object.defineProperty(root, key, { enumerable: false });
+  }
+}
+
 /** Names the diagram from its first line. Data flow diagrams are flowcharts with stores drawn as cylinders. */
 function diagramName(code: string): string {
   const head = code.trimStart();
@@ -26,6 +39,7 @@ export function Diagram({ code }: { code: string }) {
         const { default: mermaid } = await import("mermaid");
         // "strict" removes HTML and scripts: the code may come from an LLM.
         mermaid.initialize({ startOnLoad: false, securityLevel: "strict", suppressErrorRendering: true, theme: "neutral", fontFamily: "Inter, system-ui, sans-serif" });
+        hideReactKeysFromJson();
         const result = await mermaid.render(id, code);
         if (current) setSvg(result.svg);
       } catch {
