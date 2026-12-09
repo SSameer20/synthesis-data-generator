@@ -133,6 +133,32 @@ test("a tagged job goes into the chat as context and keeps its project", async (
   assert.equal((conversation.messages[1] as any).text, "Three orders rows were left out.");
 });
 
+test("export report: a PDF with every section; batch figures", async () => {
+  const { exportReport, batchStats } = await import("../src/etl/report.js");
+  const pdf = await exportReport(exportsModule.getExport("job-1")!);
+  assert.equal(pdf.subarray(0, 5).toString(), "%PDF-");
+  assert.ok(pdf.length > 2000);
+  const stats = batchStats([
+    { id: "a", table: "t", rows: 10, firstRow: 1, lastRow: 10, tool: "run_queue", status: "done", attempts: 1, durationMs: 100 },
+    { id: "b", table: "t", rows: 10, firstRow: 11, lastRow: 20, tool: "run_queue", status: "split", attempts: 1, error: "x" },
+    { id: "b.1", table: "t", rows: 10, firstRow: 11, lastRow: 20, tool: "retry_failed", status: "done", attempts: 2, durationMs: 300, parent: "b" },
+  ]);
+  assert.deepEqual([stats.count, stats.done, stats.split, stats.retried, stats.averageMs, stats.minMs, stats.maxMs], [2, 2, 1, 1, 200, 100, 300]);
+});
+
+test("zip: entries survive a round trip", async () => {
+  const { createZip } = await import("../src/zip.js");
+  const { inflateRawSync, crc32 } = await import("node:zlib");
+  const data = Buffer.from("id,name\n1,é\n".repeat(100));
+  const zip = createZip([{ name: "p-v1/users.csv", data }]);
+  assert.equal(zip.readUInt32LE(0), 0x04034b50);
+  const nameLength = zip.readUInt16LE(26);
+  const packed = zip.subarray(30 + nameLength, 30 + nameLength + zip.readUInt32LE(18));
+  assert.deepEqual(inflateRawSync(packed), data);
+  assert.equal(zip.readUInt32LE(14), crc32(data));
+  assert.equal(zip.readUInt32LE(zip.length - 22), 0x06054b50);
+});
+
 test("names and masking", () => {
   assert.equal(targets.toDatabaseName("SaaS-dataset v2"), "saas_dataset_v2");
   assert.equal(targets.toDatabaseName("2024 sales"), "db_2024_sales");

@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
-import { errorMessage, getJobs, type ExportSummary } from "@/lib/api";
+import { errorMessage, getJobs, reportUrl, type ExportSummary } from "@/lib/api";
+import { Icon } from "./icons";
 import { formatDuration, formatTime } from "@/lib/format";
 
 const POLL_MS = 2000;
@@ -63,7 +64,7 @@ export function JobsView() {
       </div>
       <table className="export-tables jobs-table">
         <thead>
-          <tr><th>Export</th><th>Target</th><th>Status</th><th className="num">Rows</th><th>Batches</th><th>Started</th><th className="num">Took</th></tr>
+          <tr><th>Export</th><th>Target</th><th>Status</th><th className="num">Rows</th><th>Batches</th><th>Started</th><th className="num">Took</th><th><span className="sr-only">Report</span></th></tr>
         </thead>
         <tbody>
           {shown.map((j) => (
@@ -81,9 +82,14 @@ export function JobsView() {
               </td>
               <td className="muted">{formatTime(j.startedAt)}</td>
               <td className="num muted">{j.finishedAt ? formatDuration(Date.parse(j.finishedAt) - Date.parse(j.startedAt)) : ""}</td>
+              <td>
+                {j.status !== "running" && (
+                  <a className="button small with-icon" href={reportUrl(j.id)} download title="Download the PDF report"><Icon name="report" />Report</a>
+                )}
+              </td>
             </tr>
           ))}
-          {jobs && !shown.length && <tr><td colSpan={7} className="muted">No exports here yet. Use the export button on a project or version in the sidebar.</td></tr>}
+          {jobs && !shown.length && <tr><td colSpan={8} className="muted">No exports here yet. Use the export button on a project or version in the sidebar.</td></tr>}
         </tbody>
       </table>
     </section>

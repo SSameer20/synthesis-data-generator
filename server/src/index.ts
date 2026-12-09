@@ -1,14 +1,18 @@
 import { existsSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
 import express, { type NextFunction, type Request, type Response } from "express";
 import * as z from "zod";
 import { askAssistant } from "./agent/agent.js";
 import { redactPii } from "./pipeline/guardrail.js";
 import { AttachmentError, extractFile, MAX_FILE_TEXT } from "./attachments.js";
 import { BusyError, deleteConversation, getConversation, isBusy, listConversations, renameConversation, renameInConversations, sendMessage, type Conversation } from "./conversations.js";
+import { exportReport } from "./etl/report.js";
 import { getProjectDetail, getVersion } from "./projects.js";
+import { createZip } from "./zip.js";
 import { listFiles, readCsvPage, resolveDataFile } from "./pipeline/files.js";
-import { deleteProject, isProjectName, projectExists, renameProject } from "./pipeline/storage.js";
-import { ExportError, getExport, renameExport, isExporting, listAllExports, listExports, removeExports, renameInExports, startExport } from "./etl/exports.js";
+import { deleteProject, isProjectName, projectDir, readSchema, projectExists, renameProject } from "./pipeline/storage.js";
+import { ExportError, latestVersion, getExport, renameExport, isExporting, listAllExports, listExports, removeExports, renameInExports, startExport } from "./etl/exports.js";
 import { addConnection, connectionName, getPublicTargets, renameConnection, removeConnection, removeTarget, renameTarget, setTarget, TargetError, urlInput } from "./etl/targets.js";
 import { getPublicSettings, isKeyRefused, saveSettings, settingsInput } from "./settings.js";
 
@@ -160,6 +164,34 @@ app.get("/api/projects/:name", async (req, res) => {
     return;
   }
   res.json(await getProjectDetail(req.params.name));
+});
+
+// All tables of a version as one zip. Only CSV for now.
+app.get("/api/projects/:name/download", async (req, res) => {
+  const project = req.params.name;
+  const format = req.query.format ?? "csv";
+  if (format !== "csv") {
+    res.status(400).json({ error: "Only csv is supported." });
+    return;
+  }
+  if (!(await projectExists(project))) {
+    res.status(404).json({ error: "This project does not exist." });
+    return;
+  }
+  const version = typeof req.query.version === "string" && /^v\d+$/.test(req.query.version) ? req.query.version : await latestVersion(project);
+  const dataset = version ? await readSchema(project, version).catch(() => undefined) : undefined;
+  if (!version || !dataset) {
+    res.status(404).json({ error: "This version does not exist." });
+    return;
+  }
+  const folder = `${project}-${version}`;
+  const entries = [];
+  for (const table of dataset.tables) {
+    const data = await readFile(path.join(projectDir(project), version, `${table.name}.csv`)).catch(() => null);
+    if (data) entries.push({ name: `${folder}/${table.name}.csv`, data });
+  }
+  entries.push({ name: `${folder}/schema.json`, data: Buffer.from(JSON.stringify(dataset, null, 2)) });
+  res.set({ "content-type": "application/zip", "content-disposition": `attachment; filename="${folder.replace(/[^\w.-]+/g, "-")}.zip"` }).send(createZip(entries));
 });
 
 app.get("/api/projects/:name/versions/:version", async (req, res) => {
@@ -341,6 +373,18 @@ app.patch("/api/exports/:id", (req, res) => {
   res.json({ name: getExport(req.params.id)!.name });
 });
 
+// A PDF report of one export: summary, timeline, tables, every batch, quality checks, issues.
+app.get("/api/exports/:id/report", async (req, res) => {
+  const job = getExport(req.params.id);
+  if (!job) {
+    res.status(404).json({ error: "This export does not exist." });
+    return;
+  }
+  const pdf = await exportReport(job);
+  const file = `${job.name.replace(/[^\w.-]+/g, "-")}-report.pdf`;
+  res.set({ "content-type": "application/pdf", "content-disposition": `attachment; filename="${file}"` }).send(pdf);
+});
+
 app.get("/api/exports/:id", (req, res) => {
   const job = getExport(req.params.id);
   if (!job) {
@@ -375,6 +419,8 @@ app.get("/api/files/raw", (req, res) => {
     res.status(404).json({ error: "file not found" });
     return;
   }
+  // ?download=1 saves the file instead of showing it.
+  if (req.query.download) res.attachment(path.basename(file));
   res.sendFile(file, { dotfiles: "allow" });
 });
 

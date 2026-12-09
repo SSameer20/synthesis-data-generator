@@ -148,6 +148,15 @@ const query = (params: Record<string, string>) => new URLSearchParams(params).to
 
 export const rawFileUrl = (path: string) => `/api/files/raw?${query({ path })}`;
 
+/** Saves the file instead of showing it. */
+export const fileDownloadUrl = (path: string) => `/api/files/raw?${query({ path, download: "1" })}`;
+
+/** All tables of a version in one zip. */
+export const downloadUrl = (project: string, version: string, format = "csv") => `/api/projects/${encodeURIComponent(project)}/download?${query({ version, format })}`;
+
+/** The PDF report of an export. */
+export const reportUrl = (id: string) => `/api/exports/${encodeURIComponent(id)}/report`;
+
 export const getFiles = () => request<FileNode[]>("/api/files");
 
 export const getTable = (path: string, page: number, search: string, signal: AbortSignal) =>

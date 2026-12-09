@@ -3,10 +3,12 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { errorMessage, filePage, getProject, getVersionSummary, projectPage, rawFileUrl, type ProjectDetail, type TableSummary, type VersionSummary } from "@/lib/api";
+import { errorMessage, fileDownloadUrl, filePage, getProject, getVersionSummary, projectPage, type ProjectDetail, type TableSummary, type VersionSummary } from "@/lib/api";
 import { formatTime } from "@/lib/format";
 import { useShell } from "./app-shell";
 import { Icon } from "./icons";
+import { BackLink } from "./back-link";
+import { DownloadMenu } from "./download-menu";
 import { MenuButton } from "./menu-button";
 
 const EXPORT_STATUS = { running: "violet", done: "green", partial: "amber", failed: "red" } as const;
@@ -36,7 +38,12 @@ function TableCards({ project, version, tables }: { project: string; version: st
   return (
     <ul className="table-cards">
       {tables.map((t) => (
-        <li key={t.name}>
+        <li key={t.name} className="table-card-wrap">
+          {t.rows !== null && (
+            <a className="icon-button card-download" href={fileDownloadUrl(`${project}/${version}/${t.name}.csv`)} download title={`Download ${t.name}.csv`} aria-label={`Download ${t.name}.csv`}>
+              <Icon name="download" />
+            </a>
+          )}
           <Link href={filePage(`${project}/${version}/${t.name}.csv`)} className="table-card">
             <span className="table-card-head">
               <Icon name="table" />
@@ -68,15 +75,18 @@ export function ProjectView({ name }: { name: string }) {
 
   return (
     <section className="page project">
+      <BackLink href="/" label="Home" />
       <header className="project-head">
         <div>
-          <p className="crumbs">Data</p>
+          <p className="crumbs">Project</p>
           <h1>{project.name}</h1>
           <p className="muted">
             {latest ? `${project.versions.length} version${project.versions.length === 1 ? "" : "s"} · latest ${latest.version} · ${project.tables.length} tables · ${count(latest.rows)} rows` : "No data yet"}
             {project.target && <> · exports to <strong>{project.target.label}</strong></>}
           </p>
         </div>
+        <div className="head-actions">
+        <DownloadMenu project={project.name} versions={project.versions.map((v) => v.version)} />
         <MenuButton
           label={`Actions for ${project.name}`}
           items={[
@@ -86,6 +96,7 @@ export function ProjectView({ name }: { name: string }) {
             { label: "Delete", danger: true, onSelect: () => projectActions.remove(project.name) },
           ]}
         />
+        </div>
       </header>
 
       {latest ? (
@@ -145,6 +156,7 @@ export function VersionView({ name, version }: { name: string; version: string }
 
   return (
     <section className="page project">
+      <BackLink href={projectPage(name)} label={name} />
       <header className="project-head">
         <div>
           <p className="crumbs">
@@ -153,21 +165,24 @@ export function VersionView({ name, version }: { name: string; version: string }
           <h1>{name} <span className="muted">/ {version}</span></h1>
           {data && <p className="muted">{data.tables.length} tables · {count(data.rows)} rows · created {formatTime(data.createdAt)}</p>}
         </div>
+        <div className="head-actions">
+        <DownloadMenu project={name} versions={[version]} initial={version} />
         <MenuButton
           label={`Actions for ${version}`}
           items={[
             { label: "Export this version", onSelect: () => projectActions.export(name, version) },
             { label: "Open schema", onSelect: () => router.push(filePage(`${name}/${version}/schema.json`)) },
-            { label: "Download schema.json", onSelect: () => window.open(rawFileUrl(`${name}/${version}/schema.json`)) },
+            { label: "Download schema.json", onSelect: () => window.location.assign(fileDownloadUrl(`${name}/${version}/schema.json`)) },
           ]}
         />
+        </div>
       </header>
       {error && <p className="notice error">{error}</p>}
       {!data && !error && <p className="muted">Loading…</p>}
       {data && <TableCards project={name} version={version} tables={data.tables} />}
       {data && (
         <p className="muted version-foot">
-          Files: {data.tables.map((t, i) => <span key={t.name}>{i > 0 && ", "}<a href={rawFileUrl(`${name}/${version}/${t.name}.csv`)} download>{t.name}.csv</a></span>)}
+          Files: {data.tables.map((t, i) => <span key={t.name}>{i > 0 && ", "}<a href={fileDownloadUrl(`${name}/${version}/${t.name}.csv`)} download>{t.name}.csv</a></span>)}
         </p>
       )}
     </section>

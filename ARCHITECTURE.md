@@ -78,6 +78,8 @@ export button -> ETL agent (tool loop) -> SQL agent: inspect_target -> plan_sche
 - Messages take `jobs: [id]` (at most 3): export jobs tagged with @. Their details (tables, counts, failed or retried batches, issues, agent steps; never connection strings) are added to the prompt like attached files, and intake answers questions about them as chat. A new chat with only a job tag stays on that job's project.
 - `GET /api/jobs`: every ETL export, newest first, with row and batch counts. Details, including every insert batch with tries, retries (split batches) and errors, are in `GET /api/exports/:id`.
 - `GET /api/projects/:name`: project page data: latest tables (rows counted from the CSVs, cached by file time), versions newest first, target, last 5 exports. `GET /api/projects/:name/versions/:version`: one version's tables.
+- `GET /api/projects/:name/download?version=&format=csv`: every table CSV plus schema.json of one version as a zip (`src/zip.ts`, no dependency). `GET /api/files/raw?download=1` saves one file.
+- `GET /api/exports/:id/report`: PDF report of an export (`src/etl/report.ts`, pdfkit): summary, timeline with time per step, tables, batch stats and every batch, quality checks, issues, final status, failure reason.
 - `GET /api/files`: data folder as a tree.
 - `GET /api/files/table?path=&page=&search=`: 50 parsed CSV rows.
 - `GET /api/files/raw?path=`: the file itself.

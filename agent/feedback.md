@@ -136,3 +136,11 @@
 - **Project page:** table cards of the latest version (rows, columns, key, the tables it points to, description; a card opens the CSV), a Data section with every version (opens its page, export button), and the last 5 exports. The ⋯ menu has Rename, Export latest version, Data (scrolls there) and Delete; the dialogs are the sidebar's, so both stay in step, and a rename moves the page to the new address.
 - **Rows are counted from the CSV files**, not taken from the schema, so a partial run shows what was really written. Counting skips line breaks inside quotes and is cached by file time.
 - **Version page:** the same cards for that version, its CSV downloads, and a ⋯ menu with Export this version, Open schema and Download schema.json.
+
+# Task 10: decision log
+
+- **Export page in sections:** header (status, Download report, Export again), stat cards (total time, rows in target, batches, average batch time), a red "Why it failed" box when it failed, then Tables, Quality (source check, source vs target, foreign keys, issues), Timeline (each agent step with its time) and Batches.
+- **Batches collapsed** behind a summary line (count, failed, retried, average time); a click opens the full batch table.
+- **Back links** ("← Jobs", "← Home", "← project", "← project / version") on export, project, version and file pages.
+- **Download:** the project and version pages have a Download button that asks for a format (CSV only for now) and, on the project page, a version; it downloads a zip of every table plus schema.json. Each table card has its own download icon for one CSV, no zip.
+- **PDF report** from the export page and from each finished row on Jobs: summary, process timeline with each step's time and share, schema plan and tables, batch figures (wall-clock load time, sum of batch times, average, fastest, slowest, rows per second) and every batch, quality checks, issues, final status and failure reason. Built with pdfkit; zip writer has no dependency.

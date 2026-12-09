@@ -27,7 +27,6 @@ export function BatchTable({ batches }: { batches: BatchInfo[] }) {
   return (
     <section className="batches" aria-label="Batches">
       <header>
-        <h2>Batches</h2>
         <span className="muted">{count("done")} done · {count("running") + count("queued")} waiting · {count("failed")} failed · {count("split")} split</span>
         <div className="filter" role="group" aria-label="Show">
           {(["all", "problems", "running"] as Filter[]).map((f) => (

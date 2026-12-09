@@ -2,8 +2,9 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
-import { errorMessage, filePage, getExport, renameExport, startExport, type ExportJob, type ExportTable } from "@/lib/api";
-import { formatTime } from "@/lib/format";
+import { errorMessage, filePage, getExport, projectPage, renameExport, reportUrl, startExport, type ExportJob, type ExportTable } from "@/lib/api";
+import { formatDuration, formatTime } from "@/lib/format";
+import { BackLink } from "./back-link";
 import { ActivityList } from "./activity-list";
 import { BatchTable } from "./batch-table";
 import { useRouter } from "next/navigation";
@@ -40,6 +41,20 @@ const TABLE_STATUS: Record<ExportTable["status"], { label: string; badge: string
   checked: { label: "Matches", badge: "green" },
   mismatch: { label: "Mismatch", badge: "amber" },
   failed: { label: "Failed", badge: "red" },
+};
+
+const STEP_LABELS: Record<string, string> = {
+  start_export: "Started",
+  inspect_target: "Inspect target",
+  plan_schema: "Plan schema",
+  apply_schema: "Create schema",
+  check_source: "Check source",
+  queue_batches: "Queue batches",
+  run_queue: "Load batches",
+  retry_failed: "Retry failed",
+  quality_check: "Quality check",
+  load_missing: "Load missing rows",
+  add_relationships: "Add foreign keys",
 };
 
 const ACTIONS = { create: "Created", keep: "Kept", empty: "Emptied", recreate: "Recreated" };
@@ -88,64 +103,135 @@ export function ExportView({ id }: { id: string }) {
 
   const loaded = job.tables.reduce((n, t) => n + t.loadedRows, 0);
   const total = job.tables.reduce((n, t) => n + t.validRows, 0);
+  const inTarget = job.tables.reduce((n, t) => n + (t.targetRows ?? 0), 0);
+  const leftOut = job.tables.reduce((n, t) => n + t.sourceRows - t.validRows, 0);
+  const durationMs = job.finishedAt ? Date.parse(job.finishedAt) - Date.parse(job.startedAt) : undefined;
+  const timed = job.batches.filter((b) => b.status === "done" && b.durationMs !== undefined);
+  const averageBatch = timed.length ? timed.reduce((n, b) => n + b.durationMs!, 0) / timed.length : undefined;
+  const failedBatches = job.batches.filter((b) => b.status === "failed").length;
+  const retried = job.batches.filter((b) => b.attempts > 1 || b.parent).length;
+  const steps = job.activity.filter((a) => a.tool && a.tool !== "insert_batch");
+  const checks = job.activity.filter((a) => a.tool === "check_source" || a.tool === "quality_check" || a.tool === "add_relationships");
 
   return (
     <section className="page export">
+      <BackLink href="/jobs" label="Jobs" />
       <header className="export-head">
         <div>
-          <p className="crumbs"><Link href="/jobs">Jobs</Link> / Export</p>
+          <p className="crumbs">ETL export</p>
           <h1>
             {job.name}
             <button className="icon-button inline-rename" aria-label={`Rename ${job.name}`} title="Rename" onClick={() => setRenaming(true)}><Icon name="pen" /></button>
           </h1>
-          <p className="muted">{job.project} / {job.version}</p>
-          <p className="muted"><Icon name="database" /> <code>{job.target.label}</code></p>
+          <p className="muted">
+            <Link href={projectPage(job.project, job.version)}>{job.project} / {job.version}</Link>
+            <span aria-hidden="true"> → </span>
+            <Icon name="database" /> {job.target.label}
+          </p>
         </div>
-        <span className={`badge ${STATUS[job.status].badge}`}>{STATUS[job.status].label}</span>
+        <div className="head-actions">
+          <span className={`badge big ${STATUS[job.status].badge}`}>{STATUS[job.status].label}</span>
+          {!running && <a className="button with-icon" href={reportUrl(job.id)} download><Icon name="report" />Download report</a>}
+          {!running && <button className="button" disabled={restarting} onClick={() => void again()}>Export again</button>}
+        </div>
       </header>
 
       <div aria-live="polite">
         {running && <p className="working"><span className="spinner" />{(job.step && STEPS[job.step]) || "Starting"}</p>}
-        {job.error && <p className="notice error">{job.error}</p>}
+        {job.error && (
+          <div className="failure">
+            <strong>Why it failed</strong>
+            <p>{job.error}</p>
+          </div>
+        )}
         {error && <p className="notice error">{error}</p>}
       </div>
 
-      {total > 0 && (
+      <dl className="stat-cards">
+        <div><dt>Total time</dt><dd>{durationMs !== undefined ? formatDuration(durationMs) : running ? "Running" : "–"}</dd></div>
+        <div><dt>Rows in target</dt><dd>{(running ? loaded : inTarget).toLocaleString("en")}<span className="muted"> / {total.toLocaleString("en")}</span></dd></div>
+        <div><dt>Batches</dt><dd>{job.batches.filter((b) => b.status !== "split").length}<span className="muted">{failedBatches ? ` · ${failedBatches} failed` : retried ? ` · ${retried} retried` : ""}</span></dd></div>
+        <div><dt>Avg batch time</dt><dd>{averageBatch !== undefined ? formatDuration(averageBatch) : "–"}</dd></div>
+      </dl>
+
+      {total > 0 && running && (
         <div className="progress" role="progressbar" aria-valuemin={0} aria-valuemax={total} aria-valuenow={Math.min(loaded, total)} aria-label="Rows loaded">
           <span style={{ width: `${Math.min(100, (loaded / total) * 100)}%` }} />
         </div>
       )}
 
       {job.tables.length > 0 && (
-        <table className="export-tables">
-          <thead>
-            <tr><th>Table</th><th>Schema</th><th className="num">Source rows</th><th className="num">Loaded</th><th className="num">In target</th><th>Check</th></tr>
-          </thead>
-          <tbody>
-            {job.tables.map((t) => (
-              <tr key={t.name}>
-                <td><Link href={filePage(`${job.project}/${job.version}/${t.name}.csv`)}>{t.name}</Link></td>
-                <td className="muted">{t.action ? ACTIONS[t.action] : "–"}</td>
-                <td className="num">{t.sourceRows.toLocaleString("en")}{t.validRows < t.sourceRows && <span className="muted"> ({(t.sourceRows - t.validRows).toLocaleString("en")} left out)</span>}</td>
-                <td className="num">{t.loadedRows.toLocaleString("en")}</td>
-                <td className="num">{t.targetRows?.toLocaleString("en") ?? "–"}</td>
-                <td><span className={`badge ${TABLE_STATUS[t.status].badge}`}>{TABLE_STATUS[t.status].label}</span></td>
-              </tr>
+        <section className="export-section">
+          <h2>Tables</h2>
+          <table className="export-tables">
+            <thead>
+              <tr><th>Table</th><th>Schema</th><th className="num">Source rows</th><th className="num">Loaded</th><th className="num">In target</th><th>Check</th></tr>
+            </thead>
+            <tbody>
+              {job.tables.map((t) => (
+                <tr key={t.name}>
+                  <td><Link href={filePage(`${job.project}/${job.version}/${t.name}.csv`)}>{t.name}</Link></td>
+                  <td className="muted">{t.action ? ACTIONS[t.action] : "–"}</td>
+                  <td className="num">{t.sourceRows.toLocaleString("en")}{t.validRows < t.sourceRows && <span className="muted"> ({(t.sourceRows - t.validRows).toLocaleString("en")} left out)</span>}</td>
+                  <td className="num">{t.loadedRows.toLocaleString("en")}</td>
+                  <td className="num">{t.targetRows?.toLocaleString("en") ?? "–"}</td>
+                  <td><span className={`badge ${TABLE_STATUS[t.status].badge}`}>{TABLE_STATUS[t.status].label}</span></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+      )}
+
+      {(checks.length > 0 || job.issues.length > 0) && (
+        <section className="export-section">
+          <h2>Quality</h2>
+          <ul className="check-list">
+            {checks.map((c, i) => (
+              <li key={i} className={c.error ? "bad" : ""}>
+                <span className="check-name">{c.tool === "check_source" ? "Source check" : c.tool === "quality_check" ? "Source vs target" : "Foreign keys"}</span>
+                <span>{c.error ?? c.event}</span>
+                <span className="muted">{c.durationMs !== undefined && formatDuration(c.durationMs)}</span>
+              </li>
             ))}
-          </tbody>
-        </table>
+          </ul>
+          {job.issues.length > 0 ? (
+            <div className="export-issues">
+              <h3>Issues</h3>
+              <ul>{job.issues.map((issue, i) => <li key={i}>{issue}</li>)}</ul>
+            </div>
+          ) : !running && job.status === "done" && <p className="all-good">Every table matches the source{leftOut ? `; ${leftOut.toLocaleString("en")} invalid source rows were left out` : ""}.</p>}
+        </section>
       )}
 
-      {job.issues.length > 0 && (
-        <div className="export-issues">
-          <h2>Issues</h2>
-          <ul>{job.issues.map((issue, i) => <li key={i}>{issue}</li>)}</ul>
-        </div>
+      {steps.length > 0 && (
+        <section className="export-section">
+          <h2>Timeline</h2>
+          <ol className="timeline">
+            {steps.map((a, i) => (
+              <li key={i} className={a.error ? "bad" : ""}>
+                <span className={`timeline-dot ${a.agent === "sql" ? "sql" : ""}`} />
+                <span className="timeline-step">{STEP_LABELS[a.tool!] ?? a.tool}<span className="muted"> · {a.agent === "sql" ? "SQL agent" : "ETL agent"}</span></span>
+                <span className="timeline-result">{a.error ?? a.event}</span>
+                <span className="muted timeline-time">{a.durationMs !== undefined ? formatDuration(a.durationMs) : ""}</span>
+              </li>
+            ))}
+          </ol>
+        </section>
       )}
 
-      <BatchTable batches={job.batches} />
+      {job.batches.length > 0 && (
+        <details className="export-section collapsible">
+          <summary>
+            <Icon name="chevron" className="chevron" />
+            <h2>Batches</h2>
+            <span className="muted">{job.batches.length} batches{failedBatches ? `, ${failedBatches} failed` : ""}{retried ? `, ${retried} retried` : ""}{averageBatch !== undefined ? `, ${formatDuration(averageBatch)} average` : ""}</span>
+          </summary>
+          <BatchTable batches={job.batches} />
+        </details>
+      )}
 
-      <ActivityList activity={job.activity} open={running} logHref={filePage(`${job.project}/logs.jsonl`)} durationMs={job.finishedAt ? Date.parse(job.finishedAt) - Date.parse(job.startedAt) : undefined} />
+      <ActivityList activity={job.activity} logHref={filePage(`${job.project}/logs.jsonl`)} durationMs={durationMs} />
 
       {renaming && (
         <RenameDialog
@@ -163,8 +249,7 @@ export function ExportView({ id }: { id: string }) {
       )}
 
       <footer className="export-foot">
-        <time className="muted" dateTime={job.startedAt}>Started {formatTime(job.startedAt)}</time>
-        {!running && <button className="button" disabled={restarting} onClick={() => void again()}>Export again</button>}
+        <time className="muted" dateTime={job.startedAt}>Started {formatTime(job.startedAt)}{job.finishedAt && `, finished ${formatTime(job.finishedAt)}`}</time>
       </footer>
     </section>
   );
