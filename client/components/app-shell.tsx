@@ -175,6 +175,14 @@ export function AppShell({ children }: { children: ReactNode }) {
               </ul>
             )}
             <hr />
+            <SectionButton icon="data" title="Data" open={open.data} onClick={() => toggle("data")} />
+            {open.data && (
+              <div className="branch tree">
+                <FileTree nodes={files ?? []} selected={selected} onRename={setRenaming} onDelete={(project) => setDeleting({ kind: "project", project })} onExport={(project, version) => setExporting({ project, version })} />
+                {files?.length === 0 && <p className="hint">No datasets yet.</p>}
+              </div>
+            )}
+            <hr />
             <SectionButton icon="jobs" title="Jobs" open={open.jobs} onClick={() => toggle("jobs")} />
             {open.jobs && (
               <ul className="branch chats jobs-branch">
@@ -193,14 +201,6 @@ export function AppShell({ children }: { children: ReactNode }) {
                 {jobs && recentJobs.length === 0 && <li className="hint">No exports yet.</li>}
                 <li><Link href="/jobs" className={`all-jobs ${pathname === "/jobs" ? "active" : ""}`}>All jobs</Link></li>
               </ul>
-            )}
-            <hr />
-            <SectionButton icon="data" title="Data" open={open.data} onClick={() => toggle("data")} />
-            {open.data && (
-              <div className="branch tree">
-                <FileTree nodes={files ?? []} selected={selected} onRename={setRenaming} onDelete={(project) => setDeleting({ kind: "project", project })} onExport={(project, version) => setExporting({ project, version })} />
-                {files?.length === 0 && <p className="hint">No datasets yet.</p>}
-              </div>
             )}
           </nav>
 
