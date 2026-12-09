@@ -112,3 +112,8 @@
 - **Quality check:** row counts, keys missing in the target, and 25 sampled rows per table compared cell by cell after normalising (decimals, time zones, booleans). Missing and different rows are loaded again, at most 2 rounds.
 - **Connections:** saved on the server in `targets.config.json` (git-ignored, like API keys), shown only masked. Reusing a saved server creates a new database named after the project.
 - **Supported:** PostgreSQL (tested live, including injected lost writes and failing batches) and MySQL (SQL generation unit-tested only; no MySQL server here).
+
+## Jobs view
+- **One place for every run:** sidebar "Jobs" lists the latest 6 (generation and ETL, status shapes as for chats) and links to `/jobs`, which lists all with filters (type, running, failed or partial), rows, batches and duration.
+- **Batch detail where it happens:** an export page lists every insert batch with step (load, retry, repair), row range, tries, time and error; a failed batch shows as "split for retry" with its smaller batches. A generation page lists every generator batch from `logs.jsonl` (the chat merges them per file) plus merges and agent steps.
+- **Export batches are saved at most every 300 ms**, since single-row retries can produce hundreds of updates.

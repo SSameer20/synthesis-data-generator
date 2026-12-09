@@ -6,7 +6,7 @@ import { askModel, type AskLlm } from "../pipeline/llm.js";
 import { createLog, withLog, type LogEntry } from "../pipeline/log.js";
 import { DATA_DIR, projectDir } from "../pipeline/storage.js";
 import { connect } from "./database.js";
-import { runEtl, type TableProgress, type ToolName } from "./etl-agent.js";
+import { runEtl, type BatchInfo, type TableProgress, type ToolName } from "./etl-agent.js";
 import { readSource } from "./source.js";
 import { getTarget } from "./targets.js";
 
@@ -36,6 +36,8 @@ export interface ExportJob {
   startedAt: string;
   finishedAt?: string;
   tables: TableProgress[];
+  /** Every insert batch with its tries, retries and errors. */
+  batches: BatchInfo[];
   issues: string[];
   error?: string;
   activity: ExportActivity[];
@@ -46,9 +48,19 @@ const jobs = new Map<string, ExportJob>();
 
 if (existsSync(FILE)) {
   for (const job of JSON.parse(readFileSync(FILE, "utf8")) as ExportJob[]) {
+    job.batches ??= []; // saved before batches were tracked
     if (job.status === "running") Object.assign(job, { status: "failed", error: "The server restarted during this export. Start it again.", finishedAt: new Date().toISOString() });
     jobs.set(job.id, job);
   }
+}
+
+let saveTimer: NodeJS.Timeout | undefined;
+/** Batch updates come fast; write at most a few times a second. */
+function saveSoon() {
+  saveTimer ??= setTimeout(() => {
+    saveTimer = undefined;
+    save();
+  }, 300);
 }
 
 function save() {
@@ -107,6 +119,7 @@ export async function startExport(project: string, version: string | undefined, 
     status: "running",
     startedAt: new Date().toISOString(),
     tables: [],
+    batches: [],
     issues: [],
     activity: [],
   };
@@ -130,7 +143,11 @@ async function run(job: ExportJob, url: string, ask: AskLlm) {
       },
       onTables: (tables) => {
         job.tables = tables;
-        save();
+        saveSoon();
+      },
+      onBatches: (batches) => {
+        job.batches = batches;
+        saveSoon();
       },
     });
     Object.assign(job, { status: result.ok && !result.issues.length ? "done" : "partial", tables: result.tables, issues: result.issues });
@@ -161,3 +178,16 @@ function addActivity(job: ExportJob, { time, agent, event, data }: LogEntry) {
     error: data.error as string | undefined,
   });
 }
+
+/** Every export, newest first, without the long lists. */
+export const listAllExports = () =>
+  [...jobs.values()]
+    .sort((a, b) => b.startedAt.localeCompare(a.startedAt))
+    .map(({ batches, activity, tables, ...job }) => ({
+      ...job,
+      rows: tables.reduce((n, t) => n + t.loadedRows, 0),
+      totalRows: tables.reduce((n, t) => n + t.validRows, 0),
+      batchCount: batches.filter((b) => b.status !== "split").length,
+      failedBatches: batches.filter((b) => b.status === "failed").length,
+      retriedBatches: batches.filter((b) => b.attempts > 1 || b.parent).length,
+    }));

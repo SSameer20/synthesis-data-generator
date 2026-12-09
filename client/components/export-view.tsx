@@ -3,7 +3,9 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { errorMessage, filePage, getExport, startExport, type ExportJob, type ExportTable } from "@/lib/api";
-import { formatDuration, formatTime } from "@/lib/format";
+import { formatTime } from "@/lib/format";
+import { ActivityList } from "./activity-list";
+import { BatchTable } from "./batch-table";
 import { useRouter } from "next/navigation";
 import { Icon } from "./icons";
 
@@ -82,12 +84,12 @@ export function ExportView({ id }: { id: string }) {
 
   const loaded = job.tables.reduce((n, t) => n + t.loadedRows, 0);
   const total = job.tables.reduce((n, t) => n + t.validRows, 0);
-  const tokens = job.activity.reduce((n, a) => n + (a.tokens ?? 0), 0);
 
   return (
     <section className="page export">
       <header className="export-head">
         <div>
+          <p className="crumbs"><Link href="/jobs">Jobs</Link> / ETL export</p>
           <h1>Export {job.project} <span className="muted">/ {job.version}</span></h1>
           <p className="muted"><Icon name="database" /> <code>{job.target.label}</code></p>
         </div>
@@ -133,30 +135,9 @@ export function ExportView({ id }: { id: string }) {
         </div>
       )}
 
-      {job.activity.length > 0 && (
-        <details className="activity" open={running || undefined}>
-          <summary>
-            <Icon name="chevron" className="chevron" />
-            {job.activity.length} steps, {tokens.toLocaleString("en")} tokens
-            {job.finishedAt && `, ${formatDuration(Date.parse(job.finishedAt) - Date.parse(job.startedAt))}`}
-          </summary>
-          <ol>
-            {job.activity.map((a, i) => (
-              <li key={i}>
-                <span className={`badge ${a.error ? "red" : a.tool ? (a.agent === "sql" ? "amber" : "green") : "violet"}`}>{a.tool ?? "llm"}</span>
-                <span className="activity-text">
-                  {a.event} <span className="muted">by {a.agent === "sql" ? "SQL agent" : "ETL agent"}</span>
-                  {a.params && <code>{JSON.stringify(a.params)}</code>}
-                  {a.error && <span className="error-text">{a.error}</span>}
-                </span>
-                <span className="muted">{a.tokens ? `${a.tokens.toLocaleString("en")} tokens` : ""}</span>
-                <span className="muted">{a.durationMs !== undefined && formatDuration(a.durationMs)}</span>
-              </li>
-            ))}
-          </ol>
-          <Link href={filePage(`${job.project}/logs.jsonl`)}>Open full log</Link>
-        </details>
-      )}
+      <BatchTable batches={job.batches} />
+
+      <ActivityList activity={job.activity} open={running} logHref={filePage(`${job.project}/logs.jsonl`)} durationMs={job.finishedAt ? Date.parse(job.finishedAt) - Date.parse(job.startedAt) : undefined} />
 
       <footer className="export-foot">
         <time className="muted" dateTime={job.startedAt}>Started {formatTime(job.startedAt)}</time>

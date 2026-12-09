@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
-import { deleteConversation, deleteProject, errorMessage, filePage, getConversations, getFiles, renameConversation, renameProject, type Attachment, type ConversationSummary, type FileNode, type Status } from "@/lib/api";
+import { deleteConversation, deleteProject, errorMessage, filePage, getConversations, getFiles, getJobs, type Jobs, renameConversation, renameProject, type Attachment, type ConversationSummary, type FileNode, type Status } from "@/lib/api";
 import { ConfirmDialog } from "./confirm-dialog";
 import { ExportDialog } from "./export-dialog";
 import { FileTree } from "./file-tree";
@@ -57,14 +57,16 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [exporting, setExporting] = useState<{ project: string; version?: string } | null>(null);
   const [deleting, setDeleting] = useState<{ kind: "chat"; chat: ConversationSummary } | { kind: "project"; project: string } | null>(null);
   const [collapsed, setCollapsed] = useState(false);
-  const [open, setOpen] = useState({ chats: true, data: true });
+  const [jobs, setJobs] = useState<Jobs | null>(null);
+  const [open, setOpen] = useState({ chats: true, jobs: true, data: true });
   const drafts = useRef(new Map<string, Draft>());
 
   const refresh = useCallback(async () => {
     try {
-      const [newFiles, newConversations] = await Promise.all([getFiles(), getConversations()]);
+      const [newFiles, newConversations, newJobs] = await Promise.all([getFiles(), getConversations(), getJobs()]);
       setFiles(newFiles);
       setConversations(newConversations);
+      setJobs(newJobs);
       setError("");
     } catch (e) {
       setError(errorMessage(e));
@@ -76,7 +78,11 @@ export function AppShell({ children }: { children: ReactNode }) {
   }, [refresh]);
 
   // Keep the status marks live, also for chats that are not open.
-  const running = conversations?.some((c) => c.status === "running") ?? false;
+  const running = (conversations?.some((c) => c.status === "running") || jobs?.exports.some((j) => j.status === "running")) ?? false;
+  // A new export starts from a dialog, so look again when the page changes.
+  useEffect(() => {
+    void refresh();
+  }, [pathname, refresh]);
   useEffect(() => {
     if (!running) return;
     const timer = setInterval(refresh, REFRESH_MS);
@@ -91,7 +97,9 @@ export function AppShell({ children }: { children: ReactNode }) {
   const projects = files?.map((f) => f.name) ?? [];
   const selected = pathname.startsWith("/files/") ? pathname.slice(7).split("/").map(decodeURIComponent).join("/") : null;
 
-  function toggle(section: "chats" | "data") {
+  const recentJobs = jobs ? jobList(jobs).slice(0, RECENT_JOBS) : [];
+
+  function toggle(section: "chats" | "jobs" | "data") {
     setOpen({ ...open, [section]: collapsed || !open[section] });
     setCollapsed(false);
   }
@@ -167,6 +175,23 @@ export function AppShell({ children }: { children: ReactNode }) {
               </ul>
             )}
             <hr />
+            <SectionButton icon="jobs" title="Jobs" open={open.jobs} onClick={() => toggle("jobs")} />
+            {open.jobs && (
+              <ul className="branch chats jobs-branch">
+                {recentJobs.map((j) => (
+                  <li key={j.id} className="tree-row">
+                    <Link href={j.href} className={pathname === j.href ? "active" : ""} aria-current={pathname === j.href ? "page" : undefined} title={`${j.label} · ${STATUS[j.status].label}`}>
+                      <span className={`shape ${STATUS[j.status].shape}`} role="img" aria-label={STATUS[j.status].label} />
+                      <span className="ellipsis">{j.label}</span>
+                      <span className="job-kind">{j.kind === "export" ? "ETL" : "Gen"}</span>
+                    </Link>
+                  </li>
+                ))}
+                {jobs && recentJobs.length === 0 && <li className="hint">No jobs yet.</li>}
+                <li><Link href="/jobs" className={`all-jobs ${pathname === "/jobs" ? "active" : ""}`}>All jobs</Link></li>
+              </ul>
+            )}
+            <hr />
             <SectionButton icon="data" title="Data" open={open.data} onClick={() => toggle("data")} />
             {open.data && (
               <div className="branch tree">
@@ -212,7 +237,26 @@ export function AppShell({ children }: { children: ReactNode }) {
   );
 }
 
-function SectionButton({ icon, title, open, onClick }: { icon: "chat" | "data"; title: string; open: boolean; onClick: () => void }) {
+const RECENT_JOBS = 6;
+
+export interface JobRow {
+  id: string;
+  kind: "generate" | "export";
+  label: string;
+  status: Status;
+  href: string;
+  startedAt: string;
+}
+
+/** Generation runs and exports in one list, newest first. */
+export function jobList(jobs: Jobs): JobRow[] {
+  return [
+    ...jobs.generations.map((g): JobRow => ({ id: g.id, kind: "generate", label: g.version ? `${g.project} ${g.version}` : g.title, status: g.status, href: `/jobs/${g.id}`, startedAt: g.startedAt })),
+    ...jobs.exports.map((e): JobRow => ({ id: e.id, kind: "export", label: `${e.project} ${e.version} → ${e.target.database}`, status: e.status, href: `/exports/${e.id}`, startedAt: e.startedAt })),
+  ].sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+}
+
+function SectionButton({ icon, title, open, onClick }: { icon: "chat" | "jobs" | "data"; title: string; open: boolean; onClick: () => void }) {
   return (
     <button className="section-button" aria-expanded={open} title={title} onClick={onClick}>
       <Icon name={icon} /><span className="label">{title}</span><Icon name="chevron" className="chevron label" />

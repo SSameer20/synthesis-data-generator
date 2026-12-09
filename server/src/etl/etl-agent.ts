@@ -59,9 +59,28 @@ export interface TableProgress {
   issues: string[];
 }
 
+/** One insert batch as shown in the jobs view. */
+export interface BatchInfo {
+  id: string;
+  table: string;
+  rows: number;
+  /** First and last source row, counted from 1. */
+  firstRow: number;
+  lastRow: number;
+  /** The tool that queued it: run_queue, retry_failed or load_missing. */
+  tool: ToolName;
+  status: "queued" | "running" | "done" | "failed" | "split";
+  attempts: number;
+  durationMs?: number;
+  error?: string;
+  /** For retries: the batch this one was split from. */
+  parent?: string;
+}
+
 export interface EtlEvents {
   onStep: (tool: ToolName) => void;
   onTables: (tables: TableProgress[]) => void;
+  onBatches?: (batches: BatchInfo[]) => void;
 }
 
 export interface EtlResult {
@@ -120,7 +139,12 @@ export async function runEtl(db: Db, source: Source, ask: AskLlm, log: Log, even
     return { name: t.name, sourceRows: s.rows.length, validRows: s.rows.length, loadedRows: 0, status: "waiting", issues: s.issues };
   });
   const progress = (name: string) => tables.find((t) => t.name === name)!;
-  const publish = () => events.onTables(tables.map((t) => ({ ...t, issues: [...t.issues] })));
+  const batches = new Map<string, BatchInfo>();
+  const publish = () => {
+    events.onTables(tables.map((t) => ({ ...t, issues: [...t.issues] })));
+    events.onBatches?.([...batches.values()].map((b) => ({ ...b })));
+  };
+  let currentTool: ToolName = "run_queue";
   let last = "Nothing done yet.";
 
   const insertRows = async (table: Table, rows: number[]) => {
@@ -130,17 +154,28 @@ export async function runEtl(db: Db, source: Source, ask: AskLlm, log: Log, even
   };
 
   const loadJobs = async (jobs: Job<Batch>[], tries: number) => {
-    for (const j of jobs) progress(j.payload.table).status = "loading";
+    for (const j of jobs) {
+      progress(j.payload.table).status = "loading";
+      const parent = j.id.includes(".") ? j.id.slice(0, j.id.lastIndexOf(".")) : undefined;
+      if (parent && batches.has(parent)) batches.get(parent)!.status = "split";
+      batches.set(j.id, {
+        id: j.id, table: j.payload.table, rows: j.payload.rows.length,
+        firstRow: j.payload.rows[0] + 1, lastRow: j.payload.rows.at(-1)! + 1,
+        tool: currentTool, status: "queued", attempts: 0, parent,
+      });
+    }
     publish();
     const result = await runQueue(jobs, (b) => insertRows(source.dataset.tables.find((t) => t.name === b.table)!, b.rows), {
       concurrency: WORKERS,
       tries,
+      onStart: (job) => Object.assign(batches.get(job.id)!, { status: "running", attempts: job.attempts }),
       onDone: (job, durationMs) => {
+        Object.assign(batches.get(job.id)!, { status: "done", attempts: job.attempts, durationMs, error: undefined });
         progress(job.payload.table).loadedRows += job.payload.rows.length;
         log("etl", "Batch loaded", { tool: "insert_batch", params: { table: job.payload.table, rows: job.payload.rows.length, attempt: job.attempts }, durationMs });
         publish();
       },
-      onFailed: (job, error) => log("etl", "Batch failed", { tool: "insert_batch", params: { table: job.payload.table, rows: job.payload.rows.length, attempt: job.attempts }, error }),
+      onFailed: (job, error) => (Object.assign(batches.get(job.id)!, { status: "failed", attempts: job.attempts, error }), log("etl", "Batch failed", { tool: "insert_batch", params: { table: job.payload.table, rows: job.payload.rows.length, attempt: job.attempts }, error })),
     });
     for (const t of tables) if (t.status === "loading") t.status = "loaded";
     publish();
@@ -259,6 +294,7 @@ export async function runEtl(db: Db, source: Source, ask: AskLlm, log: Log, even
     const tool = allowed.length === 1 ? allowed[0] : await choose(ask, log, allowed, tables, last);
     if (allowed.length > 1) log("etl", "Tool chosen", { tool, options: allowed });
     if (tool === "finish") break;
+    currentTool = tool;
     events.onStep(tool);
     const started = Date.now();
     try {
@@ -301,10 +337,12 @@ async function choose(ask: AskLlm, log: Log, allowed: ToolName[], tables: TableP
   }
 }
 
+let repairRound = 0;
 function chunk(table: Table, rows: number[]): Job<Batch>[] {
   const size = batchRows(table);
+  const round = ++repairRound;
   return Array.from({ length: Math.ceil(rows.length / size) }, (_, i) => ({
-    id: `${table.name}+${i + 1}`,
+    id: `${table.name}~r${round}-${i + 1}`,
     payload: { table: table.name, rows: rows.slice(i * size, (i + 1) * size) },
     attempts: 0,
   }));

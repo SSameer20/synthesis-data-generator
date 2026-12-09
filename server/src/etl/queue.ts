@@ -15,6 +15,7 @@ interface Options<T> {
   concurrency: number;
   /** Tries per job in this run, with a short growing pause between tries. */
   tries?: number;
+  onStart?: (job: Job<T>) => void;
   onDone?: (job: Job<T>, durationMs: number) => void;
   onFailed?: (job: Job<T>, error: string) => void;
 }
@@ -23,7 +24,7 @@ const errorText = (error: unknown) => (error instanceof Error ? error.message : 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** Runs jobs with a fixed number of workers. A failed job never stops the others. */
-export async function runQueue<T>(jobs: Job<T>[], work: (payload: T) => Promise<void>, { concurrency, tries = 1, onDone, onFailed }: Options<T>): Promise<QueueResult<T>> {
+export async function runQueue<T>(jobs: Job<T>[], work: (payload: T) => Promise<void>, { concurrency, tries = 1, onStart, onDone, onFailed }: Options<T>): Promise<QueueResult<T>> {
   const waiting = [...jobs];
   const result: QueueResult<T> = { done: [], failed: [] };
   async function worker() {
@@ -31,6 +32,7 @@ export async function runQueue<T>(jobs: Job<T>[], work: (payload: T) => Promise<
       for (let attempt = 1; ; attempt++) {
         const started = Date.now();
         job.attempts++;
+        onStart?.(job);
         try {
           await work(job.payload);
           job.error = undefined;

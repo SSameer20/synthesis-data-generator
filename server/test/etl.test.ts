@@ -121,7 +121,8 @@ test("live Postgres: lost writes, failing batches, bad rows and a changed schema
     asked.push(schema.shape.tool.options);
     return schema.parse({ tool: schema.shape.tool.options[0], reason: "test" });
   }) as any;
-  const events = { onStep: () => {}, onTables: () => {} };
+  let batches: any[] = [];
+  const events = { onStep: () => {}, onTables: () => {}, onBatches: (b: any[]) => (batches = b) };
   try {
     // The first insert into orders fails; the retry is lost (no error, nothing written).
     let ordersInserts = 0;
@@ -137,6 +138,12 @@ test("live Postgres: lost writes, failing batches, bad rows and a changed schema
     };
     const result = await runEtl(faulty as any, await readSource(project, "v1"), ask, () => {}, events);
     assert.deepEqual(result.tables.map((t) => [t.name, t.targetRows]), [["users", 3], ["orders", 4]]);
+    // The failed batch is split for the retry; the repair round has its own batch.
+    const byTool = (tool: string) => batches.filter((b) => b.tool === tool).map((b) => [b.table, b.status]);
+    assert.deepEqual(byTool("run_queue"), [["users", "done"], ["orders", "split"]]);
+    assert.ok(byTool("retry_failed").every(([t, st]) => t === "orders" && st === "done"));
+    assert.ok(batches.some((b) => b.tool === "load_missing" && b.status === "done"));
+    assert.ok(batches.find((b) => b.status === "split").error === "connection reset");
     assert.ok(result.issues.every((i) => i.includes("left out")), result.issues.join("; "));
     assert.deepEqual(result.relationships!.added.sort(), ["fk_orders_user_id", "fk_users_manager_id"]);
     assert.ok(asked.some((o) => o.includes("retry_failed")) && asked.some((o) => o.includes("load_missing")), "the model chose at both branches");

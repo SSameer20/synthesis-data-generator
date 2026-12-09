@@ -306,3 +306,26 @@ dialog p { min-height: 21px; margin-top: 6px; font-size: 13px; }
 .export-issues h2 { margin: 0 0 6px; font-size: 14px; font-weight: 600; }
 .export-issues ul { margin: 0; padding-left: 18px; list-style: disc; }
 .export-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 16px; font-size: 13px; }
+
+/* Jobs */
+.job-kind { margin-left: auto; padding: 0 5px; border-radius: 4px; background: var(--hover); color: var(--muted); font-size: 10px; font-weight: 600; letter-spacing: 0.03em; }
+.all-jobs { color: var(--accent) !important; font-size: 13px; }
+.crumbs { margin: 0 0 6px; color: var(--muted); font-size: 13px; }
+.crumbs a { color: var(--accent); }
+.filter { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 12px; }
+.filter button { padding: 4px 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--bg); color: var(--muted); font-size: 13px; }
+.filter button[aria-pressed="true"] { border-color: var(--accent); background: #f0ebfc; color: var(--accent); }
+.batches { margin: 8px 0 20px; }
+.batches > header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+.batches h2 { margin: 0; font-size: 16px; font-weight: 500; }
+.batches .filter { margin: 8px 0 0; width: 100%; }
+.batch-scroll { max-height: 420px; overflow: auto; border-bottom: 1px solid var(--line); }
+.batch-scroll thead th { position: sticky; top: 0; background: var(--bg); }
+.export-tables tr.child td:first-child { padding-left: 24px; }
+.export-tables code { font-size: 12px; }
+.batch-error { display: block; margin-top: 4px; font-size: 12px; }
+.jobs-table .job-cell { display: grid; max-width: 360px; }
+.jobs-table .job-cell a { color: var(--accent); font-weight: 500; }
+.job-step { display: block; margin-top: 4px; font-size: 12px; }
+.job-request { margin: 0 0 16px; padding: 10px 14px; border-left: 3px solid var(--accent); background: var(--side); border-radius: 0 8px 8px 0; white-space: pre-wrap; }
+.export-head a { color: var(--accent); }

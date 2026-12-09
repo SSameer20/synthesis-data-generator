@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { redactPii, RejectedError } from "./pipeline/guardrail.js";
 import { askModel, type AskLlm } from "./pipeline/llm.js";
@@ -7,7 +8,7 @@ import type { Question } from "./pipeline/intake.js";
 import type { LogEntry } from "./pipeline/log.js";
 import { nameProject } from "./pipeline/naming.js";
 import { runPipeline, type RunResult, type Step } from "./pipeline/orchestrator.js";
-import { createProject, DATA_DIR, projectExists } from "./pipeline/storage.js";
+import { createProject, DATA_DIR, isProjectName, projectExists } from "./pipeline/storage.js";
 
 /** One LLM or tool call, shown as activity under a reply. Full details are in the project's logs.jsonl. */
 export interface Activity {
@@ -209,4 +210,69 @@ function addActivity(activity: Activity[], { time, agent, event, data }: LogEntr
     durationMs: data.durationMs as number | undefined,
     error: data.error as string | undefined,
   });
+}
+
+/** Every reply that ran the pipeline, newest first, for the jobs view. */
+export function listRuns() {
+  return [...conversations.values()]
+    .flatMap((c) =>
+      c.messages.flatMap((m) => {
+        // Answers and questions created no data, so they are not jobs.
+        if (m.role !== "assistant" || m.status === "replied" || m.status === "needs_input") return [];
+        const writes = m.activity.filter((a) => a.tool === "write_rows");
+        return [{
+          id: m.id,
+          conversationId: c.id,
+          title: c.title,
+          project: m.project,
+          version: m.result?.version,
+          status: m.status,
+          step: m.step,
+          startedAt: m.time,
+          finishedAt: m.finishedAt,
+          rows: m.result?.tables.reduce((n, t) => n + t.writtenRows, 0) ?? 0,
+          batches: writes.length,
+          failedBatches: writes.filter((a) => a.error).length,
+          tokens: m.activity.reduce((n, a) => n + (a.tokens ?? 0), 0),
+        }];
+      }),
+    )
+    .sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+}
+
+export interface GenerationBatch {
+  file: string;
+  firstRow: number;
+  rows: number;
+  columns: string;
+  durationMs?: number;
+  error?: string;
+}
+
+/** Every generator batch of a run, one per line in the project's log, which the chat activity merges. */
+async function readBatches(project: string, runId: string): Promise<GenerationBatch[]> {
+  const text = await readFile(path.join(DATA_DIR, project, "logs.jsonl"), "utf8").catch(() => "");
+  return text
+    .split("\n")
+    .filter((line) => line.includes(runId) && line.includes('"write_rows"'))
+    .flatMap((line) => {
+      const entry = JSON.parse(line) as LogEntry;
+      if (entry.runId !== runId || entry.data.tool !== "write_rows") return [];
+      const p = entry.data.params as Record<string, unknown>;
+      return [{ file: String(p.file), firstRow: Number(p.firstRow), rows: Number(p.rows), columns: String(p.columns), durationMs: entry.data.durationMs as number, error: entry.data.error as string | undefined }];
+    })
+    .sort((a, b) => a.file.localeCompare(b.file) || a.firstRow - b.firstRow || a.columns.localeCompare(b.columns, "en", { numeric: true }));
+}
+
+/** One generation run with its activity and batches, for the jobs view. */
+export async function getRun(id: string) {
+  for (const c of conversations.values()) {
+    const index = c.messages.findIndex((m) => m.id === id && m.role === "assistant");
+    if (index < 0) continue;
+    const reply = c.messages[index] as AssistantMessage;
+    const request = c.messages[index - 1] as UserMessage | undefined;
+    const batches = isProjectName(reply.project) ? await readBatches(reply.project, reply.id) : [];
+    return { ...listRuns().find((r) => r.id === id)!, request: request?.text ?? "", text: reply.text, result: reply.result, activity: reply.activity, batchList: batches };
+  }
+  return undefined;
 }
