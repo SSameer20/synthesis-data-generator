@@ -2,6 +2,15 @@
 
 import { useEffect, useId, useState, type CSSProperties } from "react";
 
+/** Names the diagram from its first line. Data flow diagrams are flowcharts with stores drawn as cylinders. */
+function diagramName(code: string): string {
+  const head = code.trimStart();
+  if (head.startsWith("erDiagram")) return "Entity relationship diagram";
+  if (head.startsWith("block")) return "Block diagram";
+  if (/^(flowchart|graph)\b/.test(head)) return /\[\(/.test(code) && /-->\|/.test(code) ? "Data flow diagram" : "Flowchart";
+  return "Diagram";
+}
+
 /** Renders Mermaid code. Falls back to showing the code when it is not valid. */
 export function Diagram({ code }: { code: string }) {
   const id = `diagram-${useId().replace(/\W/g, "")}`;
@@ -28,13 +37,15 @@ export function Diagram({ code }: { code: string }) {
     };
   }, [id, code]);
 
+  const name = diagramName(code);
   const naturalWidth = /viewBox="\S+ \S+ ([\d.]+)/.exec(svg)?.[1];
 
   return (
     <figure className="diagram">
       {failed && <p className="muted">This diagram could not be drawn.</p>}
-      {svg && <div className={`diagram-view ${fullSize ? "full" : ""}`} style={{ "--natural-width": `${naturalWidth}px` } as CSSProperties} role="img" aria-label="Diagram" tabIndex={0} dangerouslySetInnerHTML={{ __html: svg }} />}
+      {svg && <div className={`diagram-view ${fullSize ? "full" : ""}`} style={{ "--natural-width": `${naturalWidth}px` } as CSSProperties} role="img" aria-label={name} tabIndex={0} dangerouslySetInnerHTML={{ __html: svg }} />}
       <figcaption>
+        <span className="muted">{name}</span>
         {svg && <button className="text-button" onClick={() => setFullSize(!fullSize)}>{fullSize ? "Fit to width" : "Full size"}</button>}
         <details open={failed || undefined}>
           <summary>Mermaid code</summary>

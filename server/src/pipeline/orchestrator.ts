@@ -1,6 +1,6 @@
 import { Annotation, END, Send, START, StateGraph } from "@langchain/langgraph";
 import { compact, readConversation, saveConversation, type Conversation } from "./conversation.js";
-import { schemaDiagram } from "./diagram.js";
+import { cleanMermaid, drawWithModel, schemaDiagram } from "./diagram.js";
 import { generateBatch, type Batch, type RunCache } from "./generator.js";
 import { guardrail, redactPii, RejectedError } from "./guardrail.js";
 import { intake, questionText, type Intake, type Question } from "./intake.js";
@@ -197,13 +197,28 @@ function buildGraph({ project, ask, log, conversation, current, onStep, onAccept
     .compile();
 }
 
-/** Existing tables are drawn by code, so they are exact. Proposals and architecture come from the LLM. */
-function drawDiagram(log: Log, { intent, showDiagram, mermaid }: Intake, dataset?: Dataset): string | undefined {
-  const drawTables = intent === "show_schema" || (intent === "create" && showDiagram);
-  const useMermaid = intent === "propose" || intent === "architecture";
-  const diagram = drawTables ? dataset && schemaDiagram(dataset) : useMermaid ? mermaid : null;
+/**
+ * Picks the diagram the user asked for, or the one that suits the content. ER diagrams of real tables are
+ * drawn by code, so they are exact; block and data flow diagrams of real tables are drawn by the model from
+ * the schema. Proposals and architecture come from intake. A failed drawing never fails the run.
+ */
+async function drawDiagram(ask: AskLlm, log: Log, { intent, showDiagram, diagramKind, mermaid, request }: Intake, prompt: string, dataset?: Dataset): Promise<string | undefined> {
+  const wanted = intent === "show_schema" || (intent === "create" && (showDiagram || diagramKind !== null));
+  let diagram: string | null | undefined = null;
+  if (intent === "propose" || intent === "architecture") {
+    diagram = cleanMermaid(mermaid, diagramKind) ?? mermaid;
+  } else if (wanted && dataset) {
+    const kind = diagramKind ?? "er";
+    if (kind !== "er") {
+      diagram = await drawWithModel(withLog(ask, log, "diagram"), kind, dataset, request || prompt).catch((error) => {
+        log("diagram", "Diagram failed", { error: errorText(error) });
+        return null;
+      });
+    }
+    diagram ??= schemaDiagram(dataset); // the exact tables are better than nothing
+  }
   if (!diagram) return undefined;
-  log("orchestrator", "Diagram drawn", { tool: "draw_diagram", params: { intent }, diagram });
+  log("orchestrator", "Diagram drawn", { tool: "draw_diagram", params: { intent, kind: diagramKind }, diagram });
   return diagram;
 }
 
@@ -252,7 +267,7 @@ export async function runPipeline(
       return { question, questions };
     }
     if (reply) {
-      const diagram = drawDiagram(log, state.intake, current);
+      const diagram = await drawDiagram(ask, log, state.intake, state.prompt, current);
       // Remembered, so "create it" works after a proposed design. An open request stays open.
       await saveConversation(project, {
         ...conversation,
@@ -297,7 +312,7 @@ export async function runPipeline(
     } catch (error) {
       log("memory", "Compaction failed", { error: errorText(error) }); // the data is fine; try again next run
     }
-    const diagram = drawDiagram(log, state.intake, state.dataset);
+    const diagram = await drawDiagram(ask, log, state.intake, state.prompt, state.dataset);
     log("orchestrator", "Run finished", { ...result });
     return { result, diagram };
   } catch (error) {

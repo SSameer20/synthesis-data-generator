@@ -70,7 +70,7 @@ const dataset: Dataset = {
   ],
 };
 
-const plainIntake: Intake = { intent: "create", request: "rewritten", questions: [], reply: null, showDiagram: false, mermaid: null, tables: [], removed: [] };
+const plainIntake: Intake = { intent: "create", request: "rewritten", questions: [], reply: null, showDiagram: false, diagramKind: null, mermaid: null, tables: [], removed: [] };
 
 function fakeLlm(overrides: { allowed?: boolean; failText?: boolean; intake?: Partial<Intake>; datasets?: Dataset[] } = {}) {
   let calls = 0;
@@ -79,6 +79,7 @@ function fakeLlm(overrides: { allowed?: boolean; failText?: boolean; intake?: Pa
     calls++;
     inputs.push(user);
     if (system.startsWith("Summarize")) return schema.parse({ summary: "short summary" });
+    if (system.startsWith("You draw Mermaid")) return schema.parse({ mermaid: system.includes("data flow diagram") ? 'flowchart LR\n  u["User"] -->|"signup"| p(("Register"))' : "not mermaid" });
     if (system.startsWith("Name the folder")) return schema.parse({ name: "Test Dataset!" });
     if (system.startsWith("You prepare")) return schema.parse({ ...plainIntake, ...overrides.intake });
     if (user.includes("<request>")) return schema.parse({ allowed: overrides.allowed ?? true, reason: "test" });
@@ -414,4 +415,12 @@ test("diagrams: drawn from the real schema, or kept as proposed and remembered",
   // Asking about the tables always shows them, even if the model sends no reply or diagram, and creates nothing.
   const shown = await pipeline.runPipeline({ project, prompt: "what is schema design" }, fakeLlm({ intake: { intent: "show_schema" } }).ask);
   assert.deepEqual(shown, { reply: "Here is the schema.", diagram: created.diagram });
+
+  // A named kind is used; a model drawing of the wrong kind falls back to the exact ER diagram.
+  const flow = await pipeline.runPipeline({ project, prompt: "show the data flow" }, fakeLlm({ intake: { intent: "show_schema", diagramKind: "dataflow" } }).ask);
+  assert.ok("diagram" in flow && flow.diagram?.startsWith("flowchart LR"));
+  const block = await pipeline.runPipeline({ project, prompt: "block diagram" }, fakeLlm({ intake: { intent: "show_schema", diagramKind: "block" } }).ask);
+  assert.ok("diagram" in block && block.diagram === created.diagram);
+  const arch = await pipeline.runPipeline({ project, prompt: "how does it work" }, fakeLlm({ intake: { intent: "architecture", mermaid: "block-beta\n  columns 3\n  a[\"App\"]" } }).ask);
+  assert.ok("diagram" in arch && arch.diagram?.startsWith("block-beta"));
 });

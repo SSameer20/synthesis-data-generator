@@ -88,3 +88,15 @@
 - **Every table's first batch is started first.** Before, one large table could take all generators while they waited for the same LLM call.
 - **10 generators in parallel** (was 5), to match 10 batches of 1K.
 - **Known limit:** LLM-written text in different column ranges of one table is not coordinated.
+
+# Task 5: decision log
+
+- **Delete sits next to rename** for chats and projects, behind a confirm dialog. Both buttons share one hover strip at the row's right end.
+- **Deleting a chat keeps its project and data**; deleting a project removes its folder (versions, logs, `.state.json`). Chats that used it start a new project on their next message.
+- **Delete is refused (409) while a run is active**, the same rule as rename. Open pages showing deleted items go back to `/`; drafts tagged with a deleted project lose the tag.
+- **New projects are named by one small LLM call** (`saas-dataset`), from the PII-redacted message. If the call fails, the name comes from the request's key words; if nothing usable is left, it stays `project-<random>`.
+- **Name clashes get `-2`, `-3`**, ignoring case. The folder is created without `recursive`, so two parallel requests cannot both get the same name.
+- **Input lock is shown, not only enforced:** send turns into a spinner and the placeholder says to wait. Typing a draft is still allowed. The server already refused a second message per project.
+- **Intake returns `questions: [{question, options}]`** instead of one `question` string. Code keeps 1 to 4 distinct options and at most 3 questions, and asks only for `create` and `propose`; still at most 2 rounds per request.
+- **Questions show as pills above the input bar.** One click per question; the last answer sends all answers as one message ("question answer" per line). Typing your own answer or "Decide for me" still works. Options are also stored as text, so memory and guardrail see the question.
+- **Not tested live** in a browser or against a real model; server tests cover naming, clashes, delete and option cleanup.
