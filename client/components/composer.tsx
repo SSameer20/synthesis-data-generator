@@ -11,6 +11,55 @@ const MAX_FILES = 5;
 const MAX_MATCHES = 8;
 const MAX_JOBS = 3;
 
+/** The tags of a draft as the text they show in the message box, such as "@shop-v2" or "@db:prod/sales". */
+function tagTokens(draft: Draft): string[] {
+  return [
+    ...(draft.project ? [`@${draft.project}${draft.version ? `-${draft.version}` : ""}`] : []),
+    ...(draft.jobs ?? []).map((j) => `@${j.name}`),
+    ...draft.attachments.flatMap((a) => (a.tag ? [`@${a.tag}`] : [])),
+  ];
+}
+
+/** Drops tags whose text the user deleted from the box. */
+function keepTyped(draft: Draft, text: string): Partial<Draft> {
+  const has = (token: string) => text.includes(token);
+  const projectToken = draft.project ? `@${draft.project}${draft.version ? `-${draft.version}` : ""}` : "";
+  return {
+    text,
+    ...(draft.project && !has(projectToken) && { project: undefined, version: undefined }),
+    jobs: draft.jobs?.filter((j) => has(`@${j.name}`)),
+    attachments: draft.attachments.filter((a) => !a.tag || has(`@${a.tag}`)),
+  };
+}
+
+/** The text split into plain parts and tag parts, for the highlight layer behind the text box. */
+function highlight(text: string, tokens: string[]): { text: string; tag: boolean }[] {
+  const sorted = [...new Set(tokens)].sort((a, b) => b.length - a.length);
+  const parts: { text: string; tag: boolean }[] = [];
+  let i = 0;
+  let plain = "";
+  while (i < text.length) {
+    const token = sorted.find((t) => text.startsWith(t, i));
+    if (token) {
+      if (plain) parts.push({ text: plain, tag: false });
+      parts.push({ text: token, tag: true });
+      plain = "";
+      i += token.length;
+    } else {
+      plain += text[i++];
+    }
+  }
+  if (plain) parts.push({ text: plain, tag: false });
+  return parts;
+}
+
+/** The message without its tag texts: tags travel as fields. */
+function withoutTags(text: string, tokens: string[]): string {
+  let out = text;
+  for (const t of [...tokens].sort((a, b) => b.length - a.length)) out = out.split(t).join(" ");
+  return out.replace(/[ \t]+/g, " ").replace(/ *\n */g, "\n").trim();
+}
+
 interface Mention {
   /** connection and hint only narrow the list; the others tag something. */
   kind: "project" | "version" | "job" | "connection" | "database" | "hint";
@@ -51,6 +100,7 @@ export function Composer({ draftKey, placeholder, disabled = false, onSend, hand
   const [databases, setDatabases] = useState<Record<string, string[] | "error">>({});
   const input = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
+  const mirror = useRef<HTMLDivElement>(null);
 
   function setDraft(change: Partial<Draft>) {
     // The shell's copy is the source, so a change made during an upload is not lost.
@@ -152,7 +202,10 @@ export function Composer({ draftKey, placeholder, disabled = false, onSend, hand
   /** Looks for "@word" just before the cursor. An @ inside a word, as in an email, does not count. */
   function updateMention(box: HTMLTextAreaElement) {
     const before = box.value.slice(0, box.selectionStart);
-    const query = /(?:^|\s)@([\w :/.-]{0,100})$/.exec(before)?.[1];
+    let query = /(?:^|\s)@([\w :/.-]{0,100})$/.exec(before)?.[1];
+    // Text after a finished tag is not part of a new one.
+    const current = drafts.current.get(draftKey) ?? draft;
+    if (query !== undefined && tagTokens(current).some((t) => `@${query}`.startsWith(t) && `@${query}` !== t)) query = undefined;
     if (query === mention?.query && before.length === mention?.end) return;
     setMention(query === undefined ? null : { start: before.length - query.length - 1, end: before.length, query });
     setHighlighted(0);
@@ -171,17 +224,32 @@ export function Composer({ draftKey, placeholder, disabled = false, onSend, hand
   function tag(item: Mention) {
     if (item.kind === "hint") return drill("db:");
     if (item.kind === "connection") return drill(`${item.label}/`);
-    const text = draft.text.slice(0, mention!.start) + draft.text.slice(mention!.end);
+    // The tag stays in the text, highlighted; one project tag at a time replaces the earlier one.
+    const token = item.kind === "project" ? `@${item.value}` : item.kind === "version" ? `@${item.extra}-${item.value}` : item.kind === "job" ? `@${item.label}` : `@db:${item.extra}`;
+    const before = draft.text.slice(0, mention!.start);
+    const after = draft.text.slice(mention!.end).replace(/^ /, "");
+    let text = `${before}${token} ${after}`;
+    const oldProject = draft.project ? `@${draft.project}${draft.version ? `-${draft.version}` : ""}` : "";
+    if ((item.kind === "project" || item.kind === "version") && oldProject && oldProject !== token) text = text.split(oldProject).join("").replace(/^ +/, "");
+    const cursor = text.indexOf(token) + token.length + 1;
     if (item.kind === "project") setDraft({ project: item.value, version: undefined, text });
     else if (item.kind === "version") setDraft({ project: item.extra, version: item.value, text });
-    else if (item.kind === "job") setDraft({ jobs: [...(draft.jobs ?? []), { id: item.value, name: item.label }].slice(-MAX_JOBS), text });
-    else void attachSchema(item.value, item.extra!, text);
+    else if (item.kind === "job") {
+      const kept = [...(draft.jobs ?? []), { id: item.value, name: item.label }].slice(-MAX_JOBS);
+      setDraft(keepTyped({ ...draft, jobs: kept }, text));
+    } else {
+      setDraft({ text });
+      void attachSchema(item.value, item.extra!);
+    }
     setMention(null);
-    input.current?.focus();
+    requestAnimationFrame(() => {
+      input.current?.focus();
+      input.current?.setSelectionRange(cursor, cursor);
+    });
   }
 
   /** @db:<connection>/<database>: the database's design (no rows) as a .sql attachment to replicate. */
-  async function attachSchema(value: string, label: string, text: string) {
+  async function attachSchema(value: string, label: string) {
     const [connectionId, ...rest] = value.split("/");
     setError("");
     setBusy("reading");
@@ -189,9 +257,14 @@ export function Composer({ draftKey, placeholder, disabled = false, onSend, hand
       const current = drafts.current.get(draftKey)?.attachments ?? [];
       if (current.length >= MAX_FILES) throw new Error(`Add at most ${MAX_FILES} files.`);
       const { name, size, text: schema, truncated } = await getSchemaReference(connectionId, rest.join("/"));
-      setDraft({ attachments: [...current, { name, size, text: schema, truncated }], text: text.trim() ? text : `Replicate the schema of db:${label} with realistic test data.` });
+      const typed = drafts.current.get(draftKey)?.text ?? "";
+      // Only kept while its tag is still in the box.
+      if (!typed.includes(`@db:${label}`)) return;
+      setDraft({ attachments: [...current, { name, size, text: schema, truncated, tag: `db:${label}` }] });
     } catch (e) {
       setError(errorMessage(e));
+      const typed = drafts.current.get(draftKey)?.text ?? "";
+      setDraft({ text: typed.split(`@db:${label}`).join("").replace(/^ +/, "") }); // the tag could not be used
     } finally {
       setBusy(null);
     }
@@ -220,7 +293,11 @@ export function Composer({ draftKey, placeholder, disabled = false, onSend, hand
     setError("");
     setBusy("sending");
     try {
-      await onSend({ text: draft.text, project: draft.project, version: draft.project ? draft.version : undefined, jobs: draft.jobs?.map((j) => j.id), attachments: draft.attachments });
+      const tokens = tagTokens(draft);
+      const text = withoutTags(draft.text, tokens);
+      // A message of only tags, such as "@shop-v2", still needs some text.
+      const fallback = draft.attachments.some((a) => a.tag) ? "Replicate the attached schema with realistic test data." : draft.text.trim();
+      await onSend({ text: text || (draft.jobs?.length && !draft.project ? "" : fallback), project: draft.project, version: draft.project ? draft.version : undefined, jobs: draft.jobs?.map((j) => j.id), attachments: draft.attachments.map(({ tag: _tag, ...a }) => a) });
       setDraft({ text: "", project: undefined, version: undefined, jobs: undefined, attachments: [] });
       setMention(null);
     } catch (e) {
@@ -275,19 +352,9 @@ export function Composer({ draftKey, placeholder, disabled = false, onSend, hand
         </ul>
       )}
       {error && <p className="error-text composer-error" role="alert">{error}</p>}
-      {(draft.project || draft.jobs?.length || draft.attachments.length > 0) && (
+      {draft.attachments.some((a) => !a.tag) && (
         <div className="chips">
-          {draft.project && (
-            <span className="chip project">@{draft.project}{draft.version && `-${draft.version}`}
-              <button type="button" aria-label={`Remove ${draft.project}`} onClick={() => setDraft({ project: undefined, version: undefined })}><Icon name="close" /></button>
-            </span>
-          )}
-          {draft.jobs?.map((j) => (
-            <span className="chip job" key={j.id}><Icon name="jobs" />@{j.name}
-              <button type="button" aria-label={`Remove ${j.name}`} onClick={() => setDraft({ jobs: draft.jobs!.filter((t) => t.id !== j.id) })}><Icon name="close" /></button>
-            </span>
-          ))}
-          {draft.attachments.map((a, i) => (
+          {draft.attachments.map((a, i) => !a.tag && (
             <span className="chip" key={i}><Icon name="file" />{a.name}{a.truncated && <span className="muted">(only the first part fits)</span>}
               <button type="button" aria-label={`Remove ${a.name}`} onClick={() => setDraft({ attachments: draft.attachments.filter((_, j) => j !== i) })}><Icon name="close" /></button>
             </span>
@@ -299,6 +366,12 @@ export function Composer({ draftKey, placeholder, disabled = false, onSend, hand
           {busy === "reading" ? <span className="spinner" /> : <Icon name="plus" />}
         </button>
         <input ref={picker} type="file" hidden multiple accept={FILE_TYPES} onChange={(e) => { void addFiles([...e.target.files!]); e.target.value = ""; }} />
+        <div className="input-wrap">
+          {/* Same text as the box, with tags painted behind it: the box itself is see-through. */}
+          <div ref={mirror} className="input-mirror" aria-hidden="true">
+            {highlight(draft.text, tagTokens(draft)).map((p, k) => (p.tag ? <mark key={k}>{p.text}</mark> : <span key={k}>{p.text}</span>))}
+            {"\u200b"}
+          </div>
         <textarea
           ref={input}
           autoFocus
@@ -310,11 +383,13 @@ export function Composer({ draftKey, placeholder, disabled = false, onSend, hand
           placeholder={placeholder}
           value={draft.text}
           readOnly={busy === "sending"}
-          onChange={(e) => { setDraft({ text: e.target.value }); updateMention(e.target); }}
+          onChange={(e) => { setDraft(keepTyped(drafts.current.get(draftKey) ?? draft, e.target.value)); updateMention(e.target); }}
           onClick={(e) => updateMention(e.currentTarget)}
           onBlur={() => setMention(null)}
           onKeyDown={handleKey}
+          onScroll={(e) => mirror.current && (mirror.current.scrollTop = e.currentTarget.scrollTop)}
         />
+        </div>
         <button className="round send" aria-label={disabled ? "Wait for the reply to finish" : "Send"} title={disabled ? "Wait for the reply to finish" : undefined} disabled={!canSend}>
           {disabled ? <span className="spinner" /> : <Icon name="send" />}
         </button>

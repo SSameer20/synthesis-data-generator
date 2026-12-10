@@ -120,6 +120,8 @@ export interface Attachment {
   size: number;
   text: string;
   truncated: boolean;
+  /** Set for a schema attached by an @db: tag: the tag's text in the message box. */
+  tag?: string;
 }
 
 export interface MessageInput {

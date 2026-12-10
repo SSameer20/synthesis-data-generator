@@ -469,3 +469,10 @@ dialog p { min-height: 21px; margin-top: 6px; font-size: 13px; }
 .records th, .records td { padding: 6px 10px; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; max-width: 320px; overflow: hidden; text-overflow: ellipsis; }
 .records th { background: var(--side); font-weight: 600; }
 .records tr:last-child td { border-bottom: 0; }
+
+/* Tags typed with @ stay in the text box, painted behind it */
+.input-wrap { position: relative; flex: 1; min-width: 0; display: grid; }
+.input-wrap > * { grid-area: 1 / 1; }
+.input-mirror { max-height: 200px; padding: 11px 8px; overflow: hidden; font-size: 16px; line-height: 24px; white-space: pre-wrap; overflow-wrap: break-word; color: transparent; pointer-events: none; }
+.input-mirror mark { border-radius: 6px; background: #ddd2f7; color: transparent; box-shadow: 0 0 0 2px #ddd2f7; }
+.bar .input-wrap textarea { position: relative; z-index: 1; width: 100%; overflow-wrap: break-word; background: transparent; }
