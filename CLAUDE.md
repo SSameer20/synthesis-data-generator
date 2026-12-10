@@ -7,6 +7,6 @@ Two independent npm packages (no root package/workspace). Goals: `ARCHITECTURE.m
 
 Run both in dev: `./dev.sh`. Or inside each package: `npm install`, `npm run dev`, `npm run build`, `npm start`.
 
-Server scripts load `server/.env` via Node `--env-file-if-exists` (no dotenv); needs `OPENAI_API_KEY` unless a key is saved in Settings (`server/api.config.json`, git-ignored); optional `OPENAI_MODEL`, `GEMINI_API_KEY`, `GEMINI_MODEL`, `TARGET_STORAGE_LIMIT_MB` (default storage limit for the capacity check). Restart after editing `.env`.
+Server scripts load `server/.env` via Node `--env-file-if-exists` (no dotenv); needs `OPENAI_API_KEY` unless a key is saved in Settings (`server/api.config.json`, git-ignored); optional `OPENAI_MODEL`, `GEMINI_API_KEY`, `GEMINI_MODEL`. Restart after editing `.env`.
 
 Server relative imports need `.js` extension (NodeNext). Server tests: `npm test` (fake LLM, no API key); `PG_TEST_URL=postgresql://user@localhost:5432/postgres npm test` also runs the live ETL test (creates and drops `etltest_<pid>` and `etltest_<pid>_test_data` databases). Target connection strings are saved in `server/targets.config.json` (git-ignored). No lint yet.

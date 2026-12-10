@@ -47,6 +47,7 @@ const TABLE_STATUS: Record<ExportTable["status"], { label: string; badge: string
 
 const STEP_LABELS: Record<string, string> = {
   start_export: "Started",
+  ensure_database: "Ensure database",
   inspect_target: "Inspect target",
   plan_schema: "Plan schema",
   check_capacity: "Check capacity",

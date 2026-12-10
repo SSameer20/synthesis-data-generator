@@ -10,7 +10,7 @@ import { connect, friendly } from "./database.js";
 import { runEtl, type BatchInfo, type TableProgress, type ToolName } from "./etl-agent.js";
 import { inspectTarget, planSchema } from "./sql-agent.js";
 import { readSource } from "./source.js";
-import { getTarget } from "./targets.js";
+import { ensureDatabase, getTarget } from "./targets.js";
 
 const WORKERS = 4;
 /** Single-row retries can fail many times; the rest is in logs.jsonl. */
@@ -135,16 +135,20 @@ export async function startExport(project: string, version: string | undefined, 
   };
   jobs.set(job.id, job);
   save();
-  void run(job, target.url, ask, target.storageLimitBytes);
+  void run(job, target.url, target.database, ask);
   return job;
 }
 
-async function run(job: ExportJob, url: string, ask: AskLlm, storageLimitBytes?: number) {
+async function run(job: ExportJob, url: string, database: string, ask: AskLlm) {
   const log = createLog(job.project, job.id, (entry) => addActivity(job, entry));
   log("etl", "Export started", { tool: "start_export", params: { version: job.version, target: job.target.label } });
   let db;
   try {
     const source = await readSource(job.project, job.version);
+    // The target database may have been dropped since the last export: create it again first.
+    const started = Date.now();
+    const created = await ensureDatabase(url, database);
+    log("sql", created ? `Database ${database} was missing; created it.` : `Database ${database} exists.`, { tool: "ensure_database", params: { database, created }, durationMs: Date.now() - started });
     db = await connect(url, WORKERS);
     const result = await runEtl(db, source, withLog(ask, log, "etl"), log, {
       onStep: (step) => {
@@ -163,7 +167,7 @@ async function run(job: ExportJob, url: string, ask: AskLlm, storageLimitBytes?:
         job.capacity = capacity;
         save();
       },
-    }, { storageLimitBytes });
+    });
     Object.assign(job, { status: result.ok && !result.issues.length ? "done" : "partial", tables: result.tables, issues: result.issues });
     log("etl", "Export finished", { status: job.status, issues: result.issues });
   } catch (error) {
@@ -245,12 +249,16 @@ export async function previewCapacity(project: string, version?: string): Promis
   const chosen = version ?? (await latestVersion(project));
   if (!chosen || !existsSync(path.join(projectDir(project), chosen, "schema.json"))) throw new ExportError("This project has no version to export.", 404);
   const source = await readSource(project, chosen);
+  // A dropped target is created again, as the export would do.
+  await ensureDatabase(target.url, target.database).catch((error: Error) => {
+    throw new ExportError(error.message);
+  });
   const db = await connect(target.url).catch((error: Error) => {
     throw new ExportError(error.message);
   });
   try {
     const plan = planSchema(db, source.dataset, await inspectTarget(db, source.dataset));
-    return { ...(await checkCapacity(db, source, plan, target.storageLimitBytes)), version: chosen, target: target.label };
+    return { ...(await checkCapacity(db, source, plan)), version: chosen, target: target.label };
   } catch (error) {
     throw new ExportError(friendly(error).message);
   } finally {
@@ -262,7 +270,7 @@ export async function previewCapacity(project: string, version?: string): Promis
 export function describeCapacity(c: CapacityCheck & { version: string; target: string }): string {
   return [
     `Capacity check by the SQL agent for ${c.version} into ${c.target}: ${c.summary}`,
-    `Expected storage ${formatBytes(c.expectedBytes)}; available ${c.availableBytes === undefined ? "unknown (no storage limit set)" : formatBytes(c.availableBytes)}; target database now ${formatBytes(c.databaseBytes)}; space freed by replaced tables ${formatBytes(c.freedBytes)}.`,
+    `Expected storage ${formatBytes(c.expectedBytes)}; available ${c.availableBytes === undefined ? `unknown (${c.measuredBy})` : `${formatBytes(c.availableBytes)} (${c.measuredBy})`}; target database now ${formatBytes(c.databaseBytes)}; space freed by replaced tables ${formatBytes(c.freedBytes)}.`,
     `Per table (rows, estimated size):\n${c.tables.map((t) => `- ${t.name}: ${t.rows}, ${formatBytes(t.bytes)}`).join("\n")}`,
   ].join("\n");
 }

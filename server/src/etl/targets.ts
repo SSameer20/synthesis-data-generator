@@ -12,8 +12,6 @@ const storeSchema = z.object({
   /** Connection strings as pasted. */
   connections: z.array(z.object({
     id: z.string(), name: z.string().optional(), url: z.string(), addedAt: z.string(),
-    /** Storage the server may use in all, such as a cloud plan's disk size. SQL cannot read free disk space. */
-    storageLimitMb: z.number().positive().optional(),
   })),
   /** Where each project is loaded: a saved connection and a database on its server. */
   projects: z.record(z.string(), z.object({ connectionId: z.string(), database: z.string() })),
@@ -82,8 +80,6 @@ export interface Target {
   database: string;
   /** Connection name and database, such as "local-pg / saas_dataset". Safe to show. */
   label: string;
-  /** The connection's storage limit, when set. */
-  storageLimitBytes?: number;
   /** The database is a schema source (production, staging): exports must refuse it. */
   isSource: boolean;
 }
@@ -97,15 +93,8 @@ export function getTarget(project: string): Target | undefined {
   const url = withDatabase(connection.url, entry.database);
   return {
     url, dialect: dialectOf(url), database: entry.database, label: `${nameOf(connection)} / ${entry.database}`,
-    storageLimitBytes: connection.storageLimitMb ? Math.round(connection.storageLimitMb * 1024 * 1024) : envLimitBytes(),
     isSource: isSource(store, connection.id, entry.database),
   };
-}
-
-/** A default limit for connections without their own, in MB. */
-function envLimitBytes(): number | undefined {
-  const mb = Number(process.env.TARGET_STORAGE_LIMIT_MB);
-  return mb > 0 ? Math.round(mb * 1024 * 1024) : undefined;
 }
 
 const isSource = (store: Store, connectionId: string, database: string) =>
@@ -119,7 +108,6 @@ export function getPublicTargets() {
       id: c.id,
       name: nameOf(c),
       dialect: dialectOf(c.url),
-      storageLimitMb: c.storageLimitMb ?? null,
       sources: store.sources.filter((s) => s.connectionId === c.id).map((s) => s.database),
       projects: Object.entries(store.projects).filter(([, p]) => p.connectionId === c.id).map(([name]) => name),
     })),
@@ -133,18 +121,26 @@ export function getPublicTargets() {
   };
 }
 
-/** Creates the database on the connection's server unless it exists. */
-async function ensureDatabase(url: string, database: string): Promise<void> {
+/** Creates the database on the connection's server unless it exists. Returns true when it was created. */
+export async function ensureDatabase(url: string, database: string): Promise<boolean> {
   const dialect = dialectOf(url);
-  // Connect to the server without the new database: Postgres needs some database, MySQL none.
-  const db = await connect(dialect === "postgres" ? withDatabase(url, databaseOf(url) || "postgres") : withDatabase(url, ""));
+  // Connect to the server without the new database: Postgres needs some other database, MySQL none.
+  // The string's own database may be the one that was dropped, so Postgres falls back to "postgres".
+  const named = databaseOf(url);
+  const db = dialect === "postgres"
+    ? await connect(withDatabase(url, named && named !== database ? named : "postgres")).catch(() => connect(withDatabase(url, "postgres")))
+    : await connect(withDatabase(url, ""));
   try {
     if (dialect === "postgres") {
       const found = await db.query("SELECT 1 FROM pg_database WHERE datname = $1", [database]);
-      if (!found.length) await db.query(`CREATE DATABASE ${quote(dialect, database)}`);
-    } else {
-      await db.query(`CREATE DATABASE IF NOT EXISTS ${quote(dialect, database)}`);
+      if (found.length) return false;
+      await db.query(`CREATE DATABASE ${quote(dialect, database)}`);
+      return true;
     }
+    const found = await db.query("SELECT 1 FROM information_schema.schemata WHERE schema_name = ?", [database]);
+    if (found.length) return false;
+    await db.query(`CREATE DATABASE IF NOT EXISTS ${quote(dialect, database)}`);
+    return true;
   } catch (error) {
     throw friendly(error);
   } finally {
@@ -215,7 +211,7 @@ function assertNameFree(store: Store, name: string, except?: string) {
   }
 }
 
-export async function addConnection(name: string, dialect: Dialect, url: string, storageLimitMb?: number): Promise<{ id: string; name: string }> {
+export async function addConnection(name: string, dialect: Dialect, url: string): Promise<{ id: string; name: string }> {
   if (dialectOf(url) !== dialect) throw new TargetError(`This is not a ${dialect === "postgres" ? "postgresql://" : "mysql://"} connection string.`);
   // Postgres needs some database to connect to; MySQL none.
   const db = await connect(dialect === "postgres" ? withDatabase(url, databaseOf(url) || "postgres") : url);
@@ -224,7 +220,7 @@ export async function addConnection(name: string, dialect: Dialect, url: string,
   const same = store.connections.find((c) => c.url === url);
   if (same) throw new TargetError(`This connection is already saved as "${nameOf(same)}".`);
   assertNameFree(store, name);
-  const connection = { id: randomUUID(), name, url, addedAt: new Date().toISOString(), storageLimitMb };
+  const connection = { id: randomUUID(), name, url, addedAt: new Date().toISOString() };
   store.connections.push(connection);
   write(store);
   return { id: connection.id, name };
@@ -236,17 +232,6 @@ export function renameConnection(id: string, name: string): boolean {
   if (!connection) return false;
   assertNameFree(store, name, id);
   connection.name = name;
-  write(store);
-  return true;
-}
-
-/** Sets or clears (null) the storage limit used by the capacity check. */
-export function setStorageLimit(id: string, storageLimitMb: number | null): boolean {
-  const store = read();
-  const connection = store.connections.find((c) => c.id === id);
-  if (!connection) return false;
-  if (storageLimitMb === null) delete connection.storageLimitMb;
-  else connection.storageLimitMb = storageLimitMb;
   write(store);
   return true;
 }

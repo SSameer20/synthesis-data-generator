@@ -101,7 +101,7 @@ test("tool order: code allows only safe next steps", () => {
   assert.deepEqual(allowedTools(base), ["inspect_target"]);
   const planned = { ...base, target: [], plan: { tables: [], statements: [] } };
   assert.deepEqual(allowedTools(planned), ["check_capacity"]); // storage is checked before the target is changed
-  const fits = { expectedBytes: 1, tables: [], databaseBytes: 0, serverBytes: 0, freedBytes: 0, ok: true, summary: "" };
+  const fits = { expectedBytes: 1, tables: [], databaseBytes: 0, serverBytes: 0, freedBytes: 0, measuredBy: "", ok: true, summary: "" };
   assert.deepEqual(allowedTools({ ...planned, capacity: fits }), ["apply_schema"]);
   const loaded = { ...planned, capacity: fits, applied: true, sourceChecked: [], batches: [], ran: true };
   assert.deepEqual(allowedTools({ ...loaded, failed: [{ id: "x", payload: { table: "t", rows: [] }, attempts: 1 }] }), ["retry_failed", "quality_check"]);
@@ -127,15 +127,18 @@ test("capacity: storage estimated from the CSV values, compared with what the li
   assert.ok(Math.abs(large.bytes / small.bytes - 10) < 0.5);
 
   const base = { expectedBytes: 5_000_000, tables: [{ name: "t", rows: 100, bytes: 5_000_000 }], databaseBytes: 1_000_000, serverBytes: 8_000_000, freedBytes: 0 };
-  const unknown = capacity.compareCapacity(base);
+  const unknown = capacity.compareCapacity(base, { how: "MySQL does not report free disk space over SQL" });
   assert.equal(unknown.ok, true);
   assert.equal(unknown.availableBytes, undefined);
-  assert.match(unknown.summary, /No storage limit/);
-  const short = capacity.compareCapacity({ ...base, limitBytes: 10_000_000 });
-  assert.deepEqual([short.ok, short.availableBytes, short.shortfallBytes], [false, 2_000_000, 3_000_000]);
-  assert.match(short.summary, /Not enough storage: expected 4\.77 MB .* only 1\.91 MB.*short by 2\.86 MB/);
+  assert.match(unknown.summary, /Free space is unknown: MySQL .* at least 4\.77 MB free/);
+  // 1M rows needing 200 MB on a server with 100 MB left: stopped, with the shortfall.
+  const short = capacity.compareCapacity({ ...base, expectedBytes: 200 * 2 ** 20 }, { freeBytes: 100 * 2 ** 20, diskBytes: 50 * 2 ** 30, how: "df" });
+  assert.deepEqual([short.ok, short.availableBytes, short.shortfallBytes], [false, 100 * 2 ** 20, 100 * 2 ** 20]);
+  assert.match(short.summary, /Not enough storage: expected 200\.0 MB .* only 100\.0 MB is available on a 50\.0 GB disk \(short by 100\.0 MB\)/);
   // Tables that are emptied give their space back.
-  assert.equal(capacity.compareCapacity({ ...base, limitBytes: 10_000_000, freedBytes: 3_000_000 }).ok, true);
+  assert.equal(capacity.compareCapacity({ ...base, freedBytes: 3_000_000 }, { freeBytes: 2_000_000, how: "df" }).ok, true);
+  // df -Pk output, including a mount point with spaces.
+  assert.deepEqual(capacity.parseDf("Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/disk3s5 239362496 207781492 5933108 98% /Volumes/My Data"), { diskBytes: 239362496 * 1024, freeBytes: 5933108 * 1024 });
 });
 
 test("schema reference: catalog snapshot becomes CREATE TABLE statements", () => {
@@ -263,15 +266,21 @@ test("live Postgres: lost writes, failing batches, bad rows and a changed schema
     // A limit far too small stops the export before any table is created.
     let seen: any;
     await assert.rejects(
-      runEtl(db, await readSource(project, "v1"), ask, () => {}, { ...events, onCapacity: (c: any) => (seen = c) }, { storageLimitBytes: 1 }),
+      runEtl(db, await readSource(project, "v1"), ask, () => {}, { ...events, onCapacity: (c: any) => (seen = c) }, { measureFreeSpace: async () => ({ freeBytes: 100, how: "test" }) }),
       /Not enough storage:.*short by/,
     );
     assert.equal(seen.ok, false);
     assert.ok(seen.serverBytes > 0 && seen.expectedBytes > 0);
     assert.equal((await db.query(`SELECT 1 FROM information_schema.tables WHERE table_name IN ('users', 'orders') AND table_schema = current_schema()`)).length, 0);
 
+    // The real check reads the server's free disk through the connection (the test user is a superuser).
+    const free = await capacity.measureFreeSpace(db);
+    assert.ok(free.freeBytes! > 0 && free.diskBytes! >= free.freeBytes!, free.how);
+    assert.equal((await db.query(`SELECT 1 FROM pg_tables WHERE tablename LIKE 'sdg_df_%'`)).length, 0); // its helper table is gone
+
     const result = await runEtl(faulty as any, await readSource(project, "v1"), ask, () => {}, events);
     assert.equal(result.capacity!.ok, true);
+    assert.ok(result.capacity!.availableBytes! > 0);
     assert.deepEqual(result.tables.map((t) => [t.name, t.targetRows]), [["users", 3], ["orders", 4]]);
     // The failed batch is split for the retry; the repair round has its own batch.
     const byTool = (tool: string) => batches.filter((b) => b.tool === tool).map((b) => [b.table, b.status]);
@@ -308,6 +317,17 @@ test("live Postgres: lost writes, failing batches, bad rows and a changed schema
     await assert.rejects(exportsModule.startExport(project, "v2"), /schema was read as a reference/);
     copy = await targets.setTarget(project, { connectionId: saved.id });
     assert.equal(copy.database, `etltest_${process.pid}_test_data`);
+
+    // The target database was dropped by hand: the next export creates it again and loads.
+    const admin = await connect(url!);
+    await admin.query(`DROP DATABASE "${copy.database}" WITH (FORCE)`);
+    await admin.close();
+    const job = await exportsModule.startExport(project, "v2", ask);
+    while (exportsModule.getExport(job.id)!.status === "running") await new Promise((r) => setTimeout(r, 50));
+    const finished = exportsModule.getExport(job.id)!;
+    assert.equal(finished.status, "partial", finished.error); // loaded; only the bad source rows were left out
+    assert.deepEqual(finished.tables.map((t) => [t.name, t.action, t.targetRows]), [["users", "create", 3], ["orders", "create", 4]]);
+    assert.ok(finished.activity.some((a) => a.tool === "ensure_database" && /was missing; created/.test(a.event)));
   } finally {
     await db.close();
     const admin = await connect(url!);

@@ -15,7 +15,7 @@ import { deleteProject, isProjectName, projectDir, readSchema, projectExists, re
 import { connect } from "./etl/database.js";
 import { listDatabases, readSchemaSnapshot, snapshotToSql } from "./etl/introspect.js";
 import { ExportError, previewCapacity, latestVersion, getExport, renameExport, isExporting, listAllExports, listExports, removeExports, renameInExports, startExport } from "./etl/exports.js";
-import { addConnection, connectionName, connectionUrl, getPublicTargets, markSource, setStorageLimit, renameConnection, removeConnection, removeTarget, renameTarget, setTarget, TargetError, urlInput } from "./etl/targets.js";
+import { addConnection, connectionName, connectionUrl, getPublicTargets, markSource, renameConnection, removeConnection, removeTarget, renameTarget, setTarget, TargetError, urlInput } from "./etl/targets.js";
 import { getPublicSettings, isKeyRefused, saveSettings, settingsInput } from "./settings.js";
 
 const app = express();
@@ -287,8 +287,7 @@ app.delete("/api/projects/:name/target", (req, res) => {
   res.status(204).end();
 });
 
-const storageLimit = z.number().positive().max(1e9);
-const connectionSchema = z.object({ name: connectionName, dialect: z.enum(["postgres", "mysql"]), url: urlInput, storageLimitMb: storageLimit.optional() });
+const connectionSchema = z.object({ name: connectionName, dialect: z.enum(["postgres", "mysql"]), url: urlInput });
 
 app.post("/api/connections", async (req, res) => {
   const input = connectionSchema.safeParse(req.body);
@@ -297,27 +296,13 @@ app.post("/api/connections", async (req, res) => {
     return;
   }
   try {
-    res.status(201).json(await addConnection(input.data.name, input.data.dialect, input.data.url, input.data.storageLimitMb));
+    res.status(201).json(await addConnection(input.data.name, input.data.dialect, input.data.url));
   } catch (error) {
     res.status(400).json({ error: error instanceof Error ? error.message : "Could not connect." });
   }
 });
 
 app.patch("/api/connections/:id", (req, res) => {
-  // { storageLimitMb: number | null } alone sets the limit the capacity check compares to.
-  if (req.body && "storageLimitMb" in req.body && !("name" in req.body)) {
-    const limit = storageLimit.nullable().safeParse(req.body.storageLimitMb);
-    if (!limit.success) {
-      res.status(400).json({ error: "Use a storage limit in MB above 0, or null for none." });
-      return;
-    }
-    if (!setStorageLimit(req.params.id, limit.data)) {
-      res.status(404).json({ error: "This connection does not exist." });
-      return;
-    }
-    res.json({ storageLimitMb: limit.data });
-    return;
-  }
   const name = connectionName.safeParse(req.body?.name);
   if (!name.success) {
     res.status(400).json({ error: "Use a name of 1 to 40 characters." });

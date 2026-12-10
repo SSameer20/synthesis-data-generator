@@ -210,8 +210,6 @@ export interface Targets {
   /** Saved connections by name. Connection strings never reach the browser. */
   connections: {
     id: string; name: string; dialect: Dialect; projects: string[];
-    /** The storage limit the capacity check compares to; null when none is set. */
-    storageLimitMb: number | null;
     /** Databases whose schema was read as a reference; never export targets. */
     sources: string[];
   }[];
@@ -282,18 +280,19 @@ export interface CapacityCheck {
   databaseBytes: number;
   serverBytes: number;
   freedBytes: number;
-  limitBytes?: number;
+  /** Size of the disk holding the database, when the server reports it. */
+  diskBytes?: number;
+  /** Free disk space plus space freed by replaced tables; unknown when the server does not tell. */
   availableBytes?: number;
   shortfallBytes?: number;
+  /** How free space was measured, or why it could not be. */
+  measuredBy: string;
   ok: boolean;
   summary: string;
 }
 
-export const addConnection = (name: string, dialect: Dialect, url: string, storageLimitMb?: number) =>
-  sendJson<{ id: string; name: string }>("POST", "/api/connections", { name, dialect, url, storageLimitMb });
-
-export const setStorageLimit = (id: string, storageLimitMb: number | null) =>
-  sendJson<{ storageLimitMb: number | null }>("PATCH", `/api/connections/${encodeURIComponent(id)}`, { storageLimitMb });
+export const addConnection = (name: string, dialect: Dialect, url: string) =>
+  sendJson<{ id: string; name: string }>("POST", "/api/connections", { name, dialect, url });
 
 export const getDatabases = (id: string) => request<string[]>(`/api/connections/${encodeURIComponent(id)}/databases`);
 

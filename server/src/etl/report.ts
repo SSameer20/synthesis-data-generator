@@ -14,6 +14,7 @@ const STATUS: Record<ExportJob["status"], { label: string; color: string }> = {
 
 const STEP_NAMES: Record<string, string> = {
   start_export: "Start export",
+  ensure_database: "Ensure database exists (SQL agent)",
   inspect_target: "Inspect target (SQL agent)",
   plan_schema: "Plan schema (SQL agent)",
   check_capacity: "Capacity check (SQL agent)",
