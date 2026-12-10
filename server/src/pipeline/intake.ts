@@ -2,6 +2,7 @@ import * as z from "zod";
 import type { Conversation } from "./conversation.js";
 import { cleanMermaid } from "./diagram.js";
 import type { AskLlm } from "./llm.js";
+import { recordQuerySchema } from "./records.js";
 import type { Dataset } from "./schema.js";
 
 /** Rounds of questions for one open request. */
@@ -18,7 +19,7 @@ const questionSchema = z.object({
 export type Question = z.infer<typeof questionSchema>;
 
 const replySchema = z.object({
-  intent: z.enum(["create", "show_schema", "propose", "architecture", "chat"]),
+  intent: z.enum(["create", "query", "show_schema", "propose", "architecture", "chat"]),
   request: z.string().describe("The rewritten request"),
   questions: z.array(questionSchema).describe("Clarifying questions, usually none"),
   reply: z.string().nullable().describe("Answer to a message that asks for no data, or null"),
@@ -29,6 +30,7 @@ const replySchema = z.object({
     .array(z.object({ name: z.string(), columns: z.array(z.object({ name: z.string(), optional: z.boolean() })) }))
     .describe("Only tables whose columns the user listed"),
   removed: z.array(z.string()).describe('Existing parts the user wants gone or renamed: "table" or "table.column"'),
+  query: recordQuerySchema.nullable().describe("With query: which existing rows to read; otherwise null"),
 });
 
 /** What the user asked for, in a form the research agent and code can check. */
@@ -39,6 +41,7 @@ const CAN_ASK = new Set<Intake["intent"]>(["create", "propose"]);
 
 /** Intents that never generate data, with a reply in case the model leaves it out. */
 const DEFAULT_REPLIES = {
+  query: "Here are the records.",
   show_schema: "Here is the schema.",
   propose: "Here is a proposed schema.",
   architecture: "Here is the architecture.",
@@ -47,7 +50,8 @@ const DEFAULT_REPLIES = {
 
 const SYSTEM = `You prepare requests for a synthetic data generator.
 First pick the intent of the latest message. Judge what the user wants to end up with, not their exact words, spelling or grammar:
-- create: new or changed data, or an answer to a question about that.
+- create: new or changed data, or an answer to a question about that. Only when the user wants rows generated, added or changed.
+- query: to see, fetch, list, pick or sample rows that already exist ("give me 2 random records", "show 5 users", "I need 2 records from both tables", "users from Texas"). Needs existing tables. Never generates data: a request for "N records" when tables exist and nothing says generate, create, add or new is query. Fill query: tables (empty = all; "both tables" = all), limit, random, filters, version. Do not ask which table: read all tables when unclear.
 - show_schema: to see, understand or get an explanation of the existing tables as a whole, their design or how they relate. "What is the schema design?" means this project's schema, not a definition.
 - propose: a design or a change to look at first, without data.
 - architecture: how the app or system behind the data works, its parts or flow.
@@ -103,6 +107,7 @@ export async function intake(ask: AskLlm, conversation: Conversation, openReques
     diagramKind: reply.intent === "chat" ? null : reply.diagramKind ?? (reply.intent === "architecture" ? "block" : reply.intent === "create" ? null : "er"),
     reply: reply.intent === "create" || questions.length ? null : reply.reply?.trim() || DEFAULT_REPLIES[reply.intent],
     mermaid: cleanMermaid(reply.mermaid),
+    query: reply.intent === "query" ? reply.query : null,
     tables: reply.tables.map((t, i) => ({
       name: toName(t.name, `table_${i + 1}`),
       columns: t.columns.map((c, j) => ({ ...c, name: toName(c.name, `column_${j + 1}`) })),

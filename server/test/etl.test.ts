@@ -166,7 +166,7 @@ test("a tagged job goes into the chat as context and keeps its project", async (
   const ask = (async (schema: any, system: string, user: string) => {
     inputs.push(user);
     if (system.startsWith("You prepare")) {
-      return schema.parse({ intent: "chat", request: "", questions: [], reply: "Three orders rows were left out.", showDiagram: false, diagramKind: null, mermaid: null, tables: [], removed: [] });
+      return schema.parse({ intent: "chat", request: "", questions: [], reply: "Three orders rows were left out.", showDiagram: false, diagramKind: null, mermaid: null, tables: [], removed: [], query: null });
     }
     return schema.parse({ allowed: true, reason: "ok" });
   }) as any;

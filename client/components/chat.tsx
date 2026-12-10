@@ -139,6 +139,17 @@ function Reply({ message, onDecide }: { message: AssistantMessage; onDecide?: ()
           </ul>
         )}
         {message.diagram && <Diagram code={message.diagram} />}
+        {message.records?.map((r) => (
+          <div className="records" key={r.table}>
+            <p className="records-title"><Icon name="table" />{r.table}<span className="muted"> · {r.rows.length} of {r.matched.toLocaleString("en")} rows</span></p>
+            <div className="records-scroll">
+              <table>
+                <thead><tr>{r.columns.map((c) => <th key={c}>{c}</th>)}</tr></thead>
+                <tbody>{r.rows.map((row, i) => <tr key={i}>{row.map((cell, j) => <td key={j}>{cell}</td>)}</tr>)}</tbody>
+              </table>
+            </div>
+          </div>
+        ))}
         {status === "needs_input" && onDecide && (
           <button className="button" onClick={() => onDecide().catch((e) => setError(errorMessage(e)))}>Decide for me</button>
         )}

@@ -95,6 +95,8 @@ export interface AssistantMessage {
   result?: RunResult;
   /** Mermaid code. */
   diagram?: string;
+  /** Rows read from the generated files, for "show me N records". */
+  records?: { table: string; columns: string[]; rows: string[][]; matched: number; total: number }[];
   activity: Activity[];
 }
 

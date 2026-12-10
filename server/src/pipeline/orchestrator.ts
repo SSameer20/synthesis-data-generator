@@ -1,4 +1,5 @@
 import { Annotation, END, Send, START, StateGraph } from "@langchain/langgraph";
+import { describeRecords, readRecords, type Records } from "./records.js";
 import { compact, readConversation, saveConversation, type Conversation } from "./conversation.js";
 import { cleanMermaid, drawWithModel, schemaDiagram } from "./diagram.js";
 import { generateBatch, type Batch, type RunCache } from "./generator.js";
@@ -238,7 +239,7 @@ export async function runPipeline(
   { project, prompt, files = [], runId = "" }: RunInput,
   ask: AskLlm = askModel,
   { onStep = () => {}, onLog }: RunEvents = {},
-): Promise<{ question: string; questions: Question[] } | { reply: string; diagram?: string } | { result: RunResult; diagram?: string }> {
+): Promise<{ question: string; questions: Question[] } | { reply: string; diagram?: string; records?: Records[] } | { result: RunResult; diagram?: string }> {
   const log = createLog(project, runId, onLog);
   log("orchestrator", "Run started", { project });
   for (const file of files) log("orchestrator", "Attachment read", { tool: "extract_file", params: file });
@@ -265,6 +266,22 @@ export async function runPipeline(
       });
       log("orchestrator", "Waiting for user", { questions });
       return { question, questions };
+    }
+    if (state.intake.intent === "query") {
+      // Reading rows is code: the model only said which ones. Nothing is generated.
+      const query = state.intake.query ?? { tables: [], limit: null, random: false, filters: [], version: null };
+      const started = Date.now();
+      const found = await readRecords(project, query);
+      const text = describeRecords(project, found, query.random);
+      log("orchestrator", text, { tool: "read_records", params: { ...query, version: found.version, rows: found.tables.map((t) => `${t.table}: ${t.rows.length}/${t.matched}`) }, durationMs: Date.now() - started });
+      // The request is answered: it no longer stays open for the next message.
+      await saveConversation(project, {
+        ...conversation,
+        openRequests: [],
+        messages: [...conversation.messages, { role: "user", text: [...conversation.openRequests, state.prompt].join("\n").slice(0, MAX_REMEMBERED) }, { role: "assistant", text }],
+      });
+      log("orchestrator", "Run finished", { reply: text });
+      return { reply: text, records: found.tables.filter((t) => t.rows.length) };
     }
     if (reply) {
       const diagram = await drawDiagram(ask, log, state.intake, state.prompt, current);

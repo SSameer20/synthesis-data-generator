@@ -70,7 +70,7 @@ const dataset: Dataset = {
   ],
 };
 
-const plainIntake: Intake = { intent: "create", request: "rewritten", questions: [], reply: null, showDiagram: false, diagramKind: null, mermaid: null, tables: [], removed: [] };
+const plainIntake: Intake = { intent: "create", request: "rewritten", questions: [], reply: null, showDiagram: false, diagramKind: null, mermaid: null, tables: [], removed: [], query: null };
 
 function fakeLlm(overrides: { allowed?: boolean; failText?: boolean; intake?: Partial<Intake>; datasets?: Dataset[] } = {}) {
   let calls = 0;
@@ -459,4 +459,36 @@ test("a .sql file keeps the schema and only a few inserts per table", async () =
   assert.match(text, /it''s; fine/);
   assert.match(text, /users: first 3 of 10 inserts/);
   assert.doesNotMatch(text, /dump header|block comment|SET NAMES/);
+});
+
+test("records: 'N random records' reads existing rows, never creates a version", async () => {
+  const { writeFile } = await import("node:fs/promises");
+  const { readConversation, saveConversation } = await import("../src/pipeline/conversation.js");
+  const { readRecords } = await import("../src/pipeline/records.js");
+  const project = await createProject("bank-records");
+  const bank: Dataset = {
+    tables: [
+      { name: "user", description: "", rows: 4, columns: [col("id", "integer", { primaryKey: true }), col("city", "string")] },
+      { name: "account", description: "", rows: 3, columns: [col("id", "integer", { primaryKey: true }), col("user_id", "integer", { references: "user" }), col("balance", "decimal")] },
+    ],
+  };
+  const version = await createVersion(bank, project);
+  await writeFile(path.join(dir, project, version, "user.csv"), "id,city\n1,Austin\n2,Boston\n3,austin\n4,Denver\n");
+  await writeFile(path.join(dir, project, version, "account.csv"), "id,user_id,balance\n1,1,10.5\n2,2,200\n3,3,3000\n");
+  // The earlier turn asked "Which table should the records come from?"; "Both tables" answers it.
+  await saveConversation(project, { ...(await readConversation(project)), openRequests: ["I need 2 random records from", "(questions asked: Which table should the records come from?)"], questionsAsked: 1 });
+  const query = { tables: [], limit: 2, random: true, filters: [], version: null };
+  const reply = await pipeline.runPipeline({ prompt: "Both tables", project }, fakeLlm({ intake: { intent: "query", reply: null, query } }).ask);
+  assert.ok("reply" in reply && reply.records);
+  assert.deepEqual(reply.records!.map((t) => [t.table, t.rows.length, t.columns.length]).sort(), [["account", 2, 3], ["user", 2, 2]]);
+  assert.match(reply.reply, /^Random 2 of [34] rows from (user|account), 2 of [34] rows from (user|account) \(bank-records v1\)\.$/);
+  assert.deepEqual((await readdir(path.join(dir, project))).filter((f) => /^v\d+$/.test(f)), ["v1"]); // no new version
+  assert.deepEqual((await readConversation(project)).openRequests, []); // answered, not left open
+
+  // Filters, first rows, unknown tables and the cap are code.
+  const austin = await readRecords(project, { tables: ["User", "payments"], limit: 10, random: false, filters: [{ column: "city", op: "equals", value: "AUSTIN" }], version: null });
+  assert.deepEqual(austin.tables.map((t) => [t.table, t.rows, t.matched]), [["user", [["1", "Austin"], ["3", "austin"]], 2]]);
+  assert.deepEqual(austin.unknown, ["payments"]);
+  const rich = await readRecords(project, { tables: ["account"], limit: 1000, random: false, filters: [{ column: "balance", op: "greater_than", value: "100" }], version: "v1" });
+  assert.deepEqual(rich.tables[0].rows.map((r) => r[0]), ["2", "3"]);
 });

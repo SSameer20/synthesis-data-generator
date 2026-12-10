@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { Records } from "./pipeline/records.js";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { redactPii, RejectedError } from "./pipeline/guardrail.js";
@@ -54,6 +55,8 @@ export interface AssistantMessage {
   result?: RunResult;
   /** Mermaid code. */
   diagram?: string;
+  /** With a query: rows read from the generated files, shown as tables. */
+  records?: Records[];
   activity: Activity[];
 }
 
@@ -202,7 +205,7 @@ async function run(conversation: Conversation, reply: AssistantMessage, prompt: 
       },
     });
     if ("questions" in result) outcome = { status: "needs_input", text: result.question, questions: result.questions };
-    else if ("reply" in result) outcome = { status: "replied", text: result.reply, diagram: result.diagram };
+    else if ("reply" in result) outcome = { status: "replied", text: result.reply, diagram: result.diagram, ...(result.records?.length && { records: result.records }) };
     else outcome = { status: result.result.errors.length ? "partial" : "done", result: result.result, diagram: result.diagram };
   } catch (error) {
     if (!(error instanceof RejectedError)) console.error(`Run ${reply.id} failed`, error);
