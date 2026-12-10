@@ -492,3 +492,20 @@ test("records: 'N random records' reads existing rows, never creates a version",
   const rich = await readRecords(project, { tables: ["account"], limit: 1000, random: false, filters: [{ column: "balance", op: "greater_than", value: "100" }], version: "v1" });
   assert.deepEqual(rich.tables[0].rows.map((r) => r[0]), ["2", "3"]);
 });
+
+test("a tagged version (@project-v1) is where records are read from", async () => {
+  const { writeFile } = await import("node:fs/promises");
+  const project = await createProject("versioned-records");
+  const small: Dataset = { tables: [{ name: "item", description: "", rows: 1, columns: [col("id", "integer", { primaryKey: true })] }] };
+  for (const rows of ["1\n", "2\n3\n"]) {
+    const version = await createVersion(small, project);
+    await writeFile(path.join(dir, project, version, "item.csv"), `id\n${rows}`);
+  }
+  const query = { tables: [], limit: 10, random: false, filters: [], version: null };
+  const ask = fakeLlm({ intake: { intent: "query", reply: null, query } }).ask;
+  const latest = await pipeline.runPipeline({ prompt: "show items", project }, ask);
+  const tagged = await pipeline.runPipeline({ prompt: "show items", project, version: "v1" }, ask);
+  assert.ok("records" in latest && "records" in tagged);
+  assert.deepEqual([latest.records![0].rows, tagged.records![0].rows], [[["2"], ["3"]], [["1"]]]);
+  assert.match(tagged.reply, /versioned-records v1/);
+});

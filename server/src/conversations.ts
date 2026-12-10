@@ -33,6 +33,8 @@ interface UserMessage {
   text: string;
   /** Project tagged with @. */
   project?: string;
+  /** Version tagged with it, as in @project-v2. */
+  version?: string;
   /** Export jobs tagged with @, as context. */
   jobs?: { id: string; name: string }[];
   attachments: { name: string; size: number }[];
@@ -73,6 +75,8 @@ export interface Conversation {
 export interface MessageInput {
   text: string;
   project?: string;
+  /** A version of the tagged project (@project-v2). */
+  version?: string;
   /** Export job ids tagged with @. */
   jobs?: string[];
   attachments: { name: string; size: number; text: string }[];
@@ -172,7 +176,7 @@ export async function sendMessage(input: MessageInput, existing?: Conversation, 
   };
   const reply: AssistantMessage = { id: replyId, role: "assistant", time, project, status: "running", step: "guardrail", text: "", activity: [] };
   for (const entry of capacityLog) addActivity(reply.activity, entry);
-  conversation.messages.push({ id: randomUUID(), role: "user", time, text, project: input.project, ...(jobs.length && { jobs: jobs.map((j) => ({ id: j.id, name: redactPii(j.name) })) }), attachments: files }, reply);
+  conversation.messages.push({ id: randomUUID(), role: "user", time, text, project: input.project, ...(input.project && input.version && { version: input.version }), ...(jobs.length && { jobs: jobs.map((j) => ({ id: j.id, name: redactPii(j.name) })) }), attachments: files }, reply);
   conversation.project = project;
   conversation.updatedAt = time;
   conversations.set(conversation.id, conversation);
@@ -182,9 +186,10 @@ export async function sendMessage(input: MessageInput, existing?: Conversation, 
     input.text || (jobs.length ? "Explain how this export went." : "Create a dataset from the attached files."),
     ...jobs.map((j) => `Tagged ${describeExport(j.id)}`),
     ...(capacity ? [capacity] : []),
+    ...(input.project && input.version ? [`Tagged version ${input.version} of project ${input.project}: questions and records refer to this version.`] : []),
     ...attachments.map((a) => `Attached file "${a.name}":\n${a.text}`),
   ].join("\n\n");
-  void run(conversation, reply, prompt, files, ask);
+  void run(conversation, reply, prompt, files, ask, input.project ? input.version : undefined);
   return conversation;
 }
 
@@ -194,10 +199,10 @@ export class BusyError extends Error {
   }
 }
 
-async function run(conversation: Conversation, reply: AssistantMessage, prompt: string, files: { name: string; size: number }[], ask: AskLlm) {
+async function run(conversation: Conversation, reply: AssistantMessage, prompt: string, files: { name: string; size: number }[], ask: AskLlm, version?: string) {
   let outcome: Partial<AssistantMessage>;
   try {
-    const result = await runPipeline({ project: reply.project, prompt, files, runId: reply.id }, ask, {
+    const result = await runPipeline({ project: reply.project, prompt, files, runId: reply.id, version }, ask, {
       onStep: (step) => (reply.step = step),
       onLog: (entry) => {
         addActivity(reply.activity, entry);

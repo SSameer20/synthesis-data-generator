@@ -459,7 +459,6 @@ dialog p { min-height: 21px; margin-top: 6px; font-size: 13px; }
 .capacity-card summary { cursor: pointer; color: var(--muted); font-size: 13px; }
 .capacity-tables { margin: 6px 0 0; padding: 0; list-style: none; display: grid; gap: 4px; font-size: 13px; }
 .capacity-tables li { display: flex; justify-content: space-between; gap: 12px; }
-.schema-dialog { width: min(480px, calc(100vw - 32px)); }
 
 /* Records read in the chat */
 .records { margin-top: 10px; }

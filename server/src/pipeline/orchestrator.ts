@@ -40,6 +40,8 @@ export interface RunInput {
   /** Attached files, for the log. */
   files?: { name: string; size: number }[];
   runId?: string;
+  /** A version the user tagged (@project-v2): records are read from it unless the message names another. */
+  version?: string;
 }
 
 interface RunEvents {
@@ -236,7 +238,7 @@ export interface RunResult {
  * Returns a reply when the message asks for no data, such as "thanks".
  */
 export async function runPipeline(
-  { project, prompt, files = [], runId = "" }: RunInput,
+  { project, prompt, files = [], runId = "", version }: RunInput,
   ask: AskLlm = askModel,
   { onStep = () => {}, onLog }: RunEvents = {},
 ): Promise<{ question: string; questions: Question[] } | { reply: string; diagram?: string; records?: Records[] } | { result: RunResult; diagram?: string }> {
@@ -271,7 +273,7 @@ export async function runPipeline(
       // Reading rows is code: the model only said which ones. Nothing is generated.
       const query = state.intake.query ?? { tables: [], limit: null, random: false, filters: [], version: null };
       const started = Date.now();
-      const found = await readRecords(project, query);
+      const found = await readRecords(project, { ...query, version: query.version ?? version ?? null });
       const text = describeRecords(project, found, query.random);
       log("orchestrator", text, { tool: "read_records", params: { ...query, version: found.version, rows: found.tables.map((t) => `${t.table}: ${t.rows.length}/${t.matched}`) }, durationMs: Date.now() - started });
       // The request is answered: it no longer stays open for the next message.

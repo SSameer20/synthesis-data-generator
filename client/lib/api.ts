@@ -68,6 +68,7 @@ export interface UserMessage {
   time: string;
   text: string;
   project?: string;
+  version?: string;
   /** Export jobs tagged with @. */
   jobs?: { id: string; name: string }[];
   attachments: { name: string; size: number }[];
@@ -124,6 +125,8 @@ export interface Attachment {
 export interface MessageInput {
   text: string;
   project?: string;
+  /** A version of the tagged project, such as "v2". */
+  version?: string;
   /** Export job ids tagged with @, sent as context. */
   jobs?: string[];
   attachments: Attachment[];

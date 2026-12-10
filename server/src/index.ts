@@ -39,6 +39,7 @@ const messageSchema = z
   .object({
     text: z.string().trim().max(10_000),
     project: z.string().optional(),
+    version: z.string().regex(/^v\d+$/).optional(),
     jobs: z.array(z.string().max(64)).max(3).default([]),
     attachments: z
       .array(z.object({ name: z.string().min(1).max(255), size: z.number(), text: z.string().max(MAX_FILE_TEXT) }))

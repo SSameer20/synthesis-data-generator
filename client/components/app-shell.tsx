@@ -20,6 +20,8 @@ const MAX_CHAT_NAME = 60;
 export interface Draft {
   text: string;
   project?: string;
+  /** A version of the tagged project, from @project-v2. */
+  version?: string;
   /** Export jobs tagged with @. */
   jobs?: { id: string; name: string }[];
   attachments: Attachment[];
@@ -147,7 +149,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     } else {
       const { project } = deleting;
       await deleteProject(project);
-      for (const draft of drafts.current.values()) if (draft.project === project) draft.project = undefined;
+      for (const draft of drafts.current.values()) if (draft.project === project) draft.project = draft.version = undefined;
       setRenames(renames + 1);
       const page = projectPage(project);
       if (selected === project || selected?.startsWith(`${project}/`) || pathname === page || pathname.startsWith(`${page}/`)) router.replace("/");
