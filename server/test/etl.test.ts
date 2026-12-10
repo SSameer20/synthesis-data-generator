@@ -23,6 +23,8 @@ const { readSource, checkSource } = await import("../src/etl/source.js");
 const { allowedTools, runEtl } = await import("../src/etl/etl-agent.js");
 const { connect } = await import("../src/etl/database.js");
 const targets = await import("../src/etl/targets.js");
+const capacity = await import("../src/etl/capacity.js");
+const introspect = await import("../src/etl/introspect.js");
 after(() => rm(dir, { recursive: true }));
 
 const col = (name: string, type: Column["type"], extra: Partial<Column> = {}): Column => ({
@@ -97,11 +99,64 @@ test("source check leaves out rows the target would refuse", async () => {
 test("tool order: code allows only safe next steps", () => {
   const base = { failed: [], retryRounds: 0, repairs: 0 };
   assert.deepEqual(allowedTools(base), ["inspect_target"]);
-  const loaded = { ...base, target: [], plan: { tables: [], statements: [] }, applied: true, sourceChecked: [], batches: [], ran: true };
+  const planned = { ...base, target: [], plan: { tables: [], statements: [] } };
+  assert.deepEqual(allowedTools(planned), ["check_capacity"]); // storage is checked before the target is changed
+  const fits = { expectedBytes: 1, tables: [], databaseBytes: 0, serverBytes: 0, freedBytes: 0, ok: true, summary: "" };
+  assert.deepEqual(allowedTools({ ...planned, capacity: fits }), ["apply_schema"]);
+  const loaded = { ...planned, capacity: fits, applied: true, sourceChecked: [], batches: [], ran: true };
   assert.deepEqual(allowedTools({ ...loaded, failed: [{ id: "x", payload: { table: "t", rows: [] }, attempts: 1 }] }), ["retry_failed", "quality_check"]);
   const quality = [{ table: "t", expected: 2, target: 1, missing: [1], mismatched: [], extra: 0 }];
   assert.deepEqual(allowedTools({ ...loaded, quality }), ["load_missing", "add_relationships"]);
   assert.deepEqual(allowedTools({ ...loaded, quality, repairs: 2 }), ["add_relationships"]);
+});
+
+test("capacity: storage estimated from the CSV values, compared with what the limit leaves", async () => {
+  await writeVersion("sized", "v1", dataset, { users: usersCsv, orders: ordersCsv });
+  const source = await readSource("sized", "v1");
+  for (const d of ["postgres", "mysql"] as const) {
+    const tables = capacity.estimateStorage(d, source);
+    assert.deepEqual(tables.map((t) => [t.name, t.rows]), [["users", 3], ["orders", 7]]);
+    assert.ok(tables.every((t) => t.bytes > 100 && t.bytes < 5000), JSON.stringify(tables));
+  }
+  // Ten times the rows takes about ten times the space.
+  const big = await readSource("sized", "v1");
+  const s = big.tables.get("orders")!;
+  s.rows = Array.from({ length: 10 }, () => s.rows).flat();
+  const [, small] = capacity.estimateStorage("postgres", source);
+  const [, large] = capacity.estimateStorage("postgres", big);
+  assert.ok(Math.abs(large.bytes / small.bytes - 10) < 0.5);
+
+  const base = { expectedBytes: 5_000_000, tables: [{ name: "t", rows: 100, bytes: 5_000_000 }], databaseBytes: 1_000_000, serverBytes: 8_000_000, freedBytes: 0 };
+  const unknown = capacity.compareCapacity(base);
+  assert.equal(unknown.ok, true);
+  assert.equal(unknown.availableBytes, undefined);
+  assert.match(unknown.summary, /No storage limit/);
+  const short = capacity.compareCapacity({ ...base, limitBytes: 10_000_000 });
+  assert.deepEqual([short.ok, short.availableBytes, short.shortfallBytes], [false, 2_000_000, 3_000_000]);
+  assert.match(short.summary, /Not enough storage: expected 4\.77 MB .* only 1\.91 MB.*short by 2\.86 MB/);
+  // Tables that are emptied give their space back.
+  assert.equal(capacity.compareCapacity({ ...base, limitBytes: 10_000_000, freedBytes: 3_000_000 }).ok, true);
+});
+
+test("schema reference: catalog snapshot becomes CREATE TABLE statements", () => {
+  const sql = introspect.snapshotToSql({
+    database: "prod", dialect: "postgres",
+    tables: [{ name: "users", rows: 1200, comment: "Customers" }, { name: "orders", rows: 5000, comment: null }],
+    columns: [
+      { table: "users", name: "id", type: "bigint", nullable: false, comment: null },
+      { table: "users", name: "email", type: "character varying(120)", nullable: false, comment: "login, it's unique" },
+      { table: "orders", name: "id", type: "bigint", nullable: false, comment: null },
+      { table: "orders", name: "user_id", type: "bigint", nullable: true, comment: null },
+    ],
+    constraints: [
+      { table: "users", name: "users_pkey", definition: "PRIMARY KEY (id)" },
+      { table: "orders", name: "orders_user_fk", definition: "FOREIGN KEY (user_id) REFERENCES users(id)" },
+    ],
+  }, "prod-db");
+  assert.match(sql, /CREATE TABLE "users" \(\n  "id" bigint NOT NULL,\n  "email" character varying\(120\) NOT NULL,\n  CONSTRAINT "users_pkey" PRIMARY KEY \(id\)\n\);/);
+  assert.match(sql, /"user_id" bigint,\n  CONSTRAINT "orders_user_fk" FOREIGN KEY/);
+  assert.match(sql, /-- users: about 1200 rows in the source\. Customers/);
+  assert.match(sql, /COMMENT ON COLUMN "users"\."email" IS 'login, it''s unique';/);
 });
 
 test("export jobs: named, renamed, and described for the chat without connection details", () => {
@@ -184,6 +239,7 @@ test("live Postgres: lost writes, failing batches, bad rows and a changed schema
   assert.equal(target.database, `etltest_${process.pid}`);
   assert.equal(target.label, `local pg / etltest_${process.pid}`);
   const db = await connect(target.url, 4);
+  let copy: { database: string } | undefined;
   const asked: string[][] = [];
   const ask = (async (schema: any) => {
     asked.push(schema.shape.tool.options);
@@ -204,7 +260,18 @@ test("live Postgres: lost writes, failing batches, bad rows and a changed schema
         return db.query(sql, params);
       },
     };
+    // A limit far too small stops the export before any table is created.
+    let seen: any;
+    await assert.rejects(
+      runEtl(db, await readSource(project, "v1"), ask, () => {}, { ...events, onCapacity: (c: any) => (seen = c) }, { storageLimitBytes: 1 }),
+      /Not enough storage:.*short by/,
+    );
+    assert.equal(seen.ok, false);
+    assert.ok(seen.serverBytes > 0 && seen.expectedBytes > 0);
+    assert.equal((await db.query(`SELECT 1 FROM information_schema.tables WHERE table_name IN ('users', 'orders') AND table_schema = current_schema()`)).length, 0);
+
     const result = await runEtl(faulty as any, await readSource(project, "v1"), ask, () => {}, events);
+    assert.equal(result.capacity!.ok, true);
     assert.deepEqual(result.tables.map((t) => [t.name, t.targetRows]), [["users", 3], ["orders", 4]]);
     // The failed batch is split for the retry; the repair round has its own batch.
     const byTool = (tool: string) => batches.filter((b) => b.tool === tool).map((b) => [b.table, b.status]);
@@ -228,10 +295,24 @@ test("live Postgres: lost writes, failing batches, bad rows and a changed schema
     assert.deepEqual(second.tables.map((t) => [t.name, t.action, t.targetRows]), [["users", "empty", 3], ["orders", "recreate", 4]]);
     const columns = await db.query<any>(`SELECT column_name FROM information_schema.columns WHERE table_name = 'orders'`);
     assert.equal(columns.some((c) => c.column_name === "note"), false);
+
+    // Replicating: the loaded database read back as a schema reference.
+    const snapshot = await introspect.readSchemaSnapshot(db, target.database);
+    assert.deepEqual(snapshot.tables.map((t) => t.name), ["orders", "users"]);
+    const sql = introspect.snapshotToSql(snapshot, "local pg");
+    assert.match(sql, /CREATE TABLE "orders" \(\n  "id" bigint NOT NULL,/);
+    assert.match(sql, /FOREIGN KEY \(user_id\) REFERENCES users\(id\)/);
+    assert.ok((await introspect.listDatabases(db)).includes(target.database));
+    // Once read as a source, it is never an export target: test data goes to its own database.
+    targets.markSource(saved.id, target.database);
+    await assert.rejects(exportsModule.startExport(project, "v2"), /schema was read as a reference/);
+    copy = await targets.setTarget(project, { connectionId: saved.id });
+    assert.equal(copy.database, `etltest_${process.pid}_test_data`);
   } finally {
     await db.close();
     const admin = await connect(url!);
     if (/^etltest_\d+$/.test(target.database)) await admin.query(`DROP DATABASE IF EXISTS "${target.database}"`);
+    if (copy && /^etltest_\d+_test_data$/.test(copy.database)) await admin.query(`DROP DATABASE IF EXISTS "${copy.database}"`);
     await admin.close();
   }
 });

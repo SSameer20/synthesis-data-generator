@@ -5,6 +5,7 @@ import { errorMessage, uploadAttachment, type MessageInput } from "@/lib/api";
 import { formatTime } from "@/lib/format";
 import { useShell, type Draft } from "./app-shell";
 import { Icon } from "./icons";
+import { SchemaDialog } from "./schema-dialog";
 
 const FILE_TYPES = ".json,.csv,.xlsx,.sql,.txt,.pdf";
 const MAX_FILES = 5;
@@ -42,6 +43,7 @@ export function Composer({ draftKey, placeholder, disabled = false, onSend, hand
   const [highlighted, setHighlighted] = useState(0);
   const [busy, setBusy] = useState<"sending" | "reading" | null>(null);
   const [error, setError] = useState("");
+  const [schemaOpen, setSchemaOpen] = useState(false);
   const input = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
 
@@ -159,6 +161,7 @@ export function Composer({ draftKey, placeholder, disabled = false, onSend, hand
   }
 
   return (
+    <>
     <form
       className={`composer ${disabled ? "locked" : ""}`}
       aria-busy={disabled}
@@ -203,6 +206,9 @@ export function Composer({ draftKey, placeholder, disabled = false, onSend, hand
         <button type="button" className="round add" aria-label="Add files" title="Add sql, json, csv, xlsx, txt or pdf files" disabled={busy !== null} onClick={() => picker.current?.click()}>
           {busy === "reading" ? <span className="spinner" /> : <Icon name="plus" />}
         </button>
+        <button type="button" className="round add" aria-label="Schema from a database" title="Replicate the schema of a saved database (no rows are read)" disabled={busy !== null} onClick={() => setSchemaOpen(true)}>
+          <Icon name="database" />
+        </button>
         <input ref={picker} type="file" hidden multiple accept={FILE_TYPES} onChange={(e) => { void addFiles([...e.target.files!]); e.target.value = ""; }} />
         <textarea
           ref={input}
@@ -225,5 +231,16 @@ export function Composer({ draftKey, placeholder, disabled = false, onSend, hand
         </button>
       </div>
     </form>
+    {schemaOpen && (
+      <SchemaDialog
+        onClose={() => setSchemaOpen(false)}
+        onAttach={(attachment) => {
+          const current = drafts.current.get(draftKey)?.attachments ?? [];
+          if (current.length >= MAX_FILES) setError(`Add at most ${MAX_FILES} files.`);
+          else setDraft({ attachments: [...current, attachment], text: draft.text || "Replicate this schema with realistic test data." });
+        }}
+      />
+    )}
+    </>
   );
 }

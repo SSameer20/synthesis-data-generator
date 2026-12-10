@@ -44,7 +44,7 @@ data/                  (git-ignored, override with DATA_DIR)
 ## ETL export (`server/src/etl/`)
 
 ```
-export button -> ETL agent (tool loop) -> SQL agent: inspect_target -> plan_schema -> apply_schema
+export button -> ETL agent (tool loop) -> SQL agent: inspect_target -> plan_schema -> check_capacity -> apply_schema
               -> check_source -> queue_batches -> run_queue (4 workers) -> [retry_failed] -> quality_check
               -> [load_missing -> quality_check] -> SQL agent: add_relationships -> finish
 ```
@@ -55,6 +55,8 @@ export button -> ETL agent (tool loop) -> SQL agent: inspect_target -> plan_sche
 | `database.ts` | One `Db` interface over `pg` and `mysql2`. Dates come back as text |
 | `dialect.ts` | Type mapping (FK columns take the parent key's type; MySQL keys get `VARCHAR(255)`), `CREATE TABLE` with PK, NOT NULL, UNIQUE; FK statements; idempotent multi-row inserts (`ON CONFLICT DO NOTHING` / `INSERT IGNORE`); value normalising for comparisons |
 | `sql-agent.ts` | Inspect: tables, columns, row counts. Plan per table: `create` (missing), `keep` (same columns, empty), `empty` (same columns, has rows), `recreate` (other columns). Apply drops old FKs first. FKs are added after loading (so self references and load order do not matter); a FK with orphan rows is skipped and reported |
+| `capacity.ts` | SQL agent tool `check_capacity`, before any change to the target. Estimates storage per table from the CSV values and the column types the target gets (row overhead, PK/UNIQUE indexes, MySQL FK indexes, x1.25 fill). Available = connection storage limit (Settings, or `TARGET_STORAGE_LIMIT_MB`) - size of all databases on the server + size of tables the plan empties or replaces. SQL cannot read free disk space, so without a limit it only reports. Short: the export fails with the shortfall and nothing is inserted |
+| `introspect.ts` | Schema reference: reads a saved connection's database from the catalog (tables, columns with DDL types, NOT NULL, PK, UNIQUE, CHECK, FKs, enum values as CHECK, comments, estimated row counts; never rows) and writes it as CREATE TABLE statements, attached to a chat message as `<db>-schema.sql`. Intake replicates it. The database is saved as a schema source: an export never targets it (a project named like it gets `<name>_test_data`) |
 | `source.ts` | Reads the version's CSVs in schema column order. `check_source` leaves out rows the target would refuse (repeated key, missing required value, wrong type), so one bad row never fails a batch; counts FK orphans |
 | `queue.ts` | Worker queue with tries and growing pauses. A failed job never stops the others |
 | `etl-agent.ts` | The tool loop. Code lists the tools allowed in the current state; the LLM picks when there is a choice (retry vs check, repair vs give up) and code runs the tool. `retry_failed` splits batches smaller each round, down to single rows. `quality_check` compares counts, keys missing in the target and a sample of values cell by cell; `load_missing` inserts missing rows and replaces different ones (at most 2 rounds) |
@@ -71,7 +73,8 @@ export button -> ETL agent (tool loop) -> SQL agent: inspect_target -> plan_sche
 - `POST /api/attachments?name=`: file as body (max 5 MB), returns its text to send with a message.
 - `GET`, `PUT /api/settings`: provider and key. Keys are never returned.
 - `PATCH /api/projects/:name` `{ "name": "..." }`: rename. 409 if the name is taken or the project is busy.
-- `POST /api/connections` `{ name, dialect, url }`: save a server from Settings under a unique name, after a test connection (the type must match the URL). `PATCH /api/connections/:id` `{ name }`: rename. The browser only ever gets names, types and database names, never the connection string. `DELETE /api/connections/:id`: only when no project uses it.
+- `POST /api/connections` `{ name, dialect, url }`: save a server from Settings under a unique name, after a test connection (the type must match the URL). `PATCH /api/connections/:id` `{ name }`: rename, or `{ storageLimitMb }` (null clears) for the capacity check. `GET /api/connections/:id/databases`: databases on the server. `GET /api/connections/:id/schema?database=`: the database's schema as a .sql attachment `{ name, size, text, truncated, tables }`; marks it a schema source. The browser only ever gets names, types and database names, never the connection string. `DELETE /api/connections/:id`: only when no project uses it.
+- `GET /api/projects/:name/capacity?version=`: SQL agent capacity check without loading: expected vs available storage, per table, verdict. A chat message about capacity, storage or space adds this check for the project as context. Export jobs carry `capacity`.
 - `GET /api/targets`: saved connections and project targets, without passwords. `PUT /api/projects/:name/target` `{ name, url, createDatabase }` or `{ connectionId }`: test, create the database if asked, save. `DELETE` to remove.
 - `POST /api/projects/:name/exports` `{ version? }`: start the ETL agent (latest version without one). `GET /api/exports/:id`: poll until not `running` (`done`, `partial`, `failed`). `GET /api/projects/:name/exports`: history.
 - `PATCH /api/exports/:id` `{ name }`: rename an export job (default `<project> <version>`).

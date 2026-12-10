@@ -12,8 +12,10 @@ import { getProjectDetail, getVersion } from "./projects.js";
 import { createZip } from "./zip.js";
 import { listFiles, readCsvPage, resolveDataFile } from "./pipeline/files.js";
 import { deleteProject, isProjectName, projectDir, readSchema, projectExists, renameProject } from "./pipeline/storage.js";
-import { ExportError, latestVersion, getExport, renameExport, isExporting, listAllExports, listExports, removeExports, renameInExports, startExport } from "./etl/exports.js";
-import { addConnection, connectionName, getPublicTargets, renameConnection, removeConnection, removeTarget, renameTarget, setTarget, TargetError, urlInput } from "./etl/targets.js";
+import { connect } from "./etl/database.js";
+import { listDatabases, readSchemaSnapshot, snapshotToSql } from "./etl/introspect.js";
+import { ExportError, previewCapacity, latestVersion, getExport, renameExport, isExporting, listAllExports, listExports, removeExports, renameInExports, startExport } from "./etl/exports.js";
+import { addConnection, connectionName, connectionUrl, getPublicTargets, markSource, setStorageLimit, renameConnection, removeConnection, removeTarget, renameTarget, setTarget, TargetError, urlInput } from "./etl/targets.js";
 import { getPublicSettings, isKeyRefused, saveSettings, settingsInput } from "./settings.js";
 
 const app = express();
@@ -285,7 +287,8 @@ app.delete("/api/projects/:name/target", (req, res) => {
   res.status(204).end();
 });
 
-const connectionSchema = z.object({ name: connectionName, dialect: z.enum(["postgres", "mysql"]), url: urlInput });
+const storageLimit = z.number().positive().max(1e9);
+const connectionSchema = z.object({ name: connectionName, dialect: z.enum(["postgres", "mysql"]), url: urlInput, storageLimitMb: storageLimit.optional() });
 
 app.post("/api/connections", async (req, res) => {
   const input = connectionSchema.safeParse(req.body);
@@ -294,13 +297,27 @@ app.post("/api/connections", async (req, res) => {
     return;
   }
   try {
-    res.status(201).json(await addConnection(input.data.name, input.data.dialect, input.data.url));
+    res.status(201).json(await addConnection(input.data.name, input.data.dialect, input.data.url, input.data.storageLimitMb));
   } catch (error) {
     res.status(400).json({ error: error instanceof Error ? error.message : "Could not connect." });
   }
 });
 
 app.patch("/api/connections/:id", (req, res) => {
+  // { storageLimitMb: number | null } alone sets the limit the capacity check compares to.
+  if (req.body && "storageLimitMb" in req.body && !("name" in req.body)) {
+    const limit = storageLimit.nullable().safeParse(req.body.storageLimitMb);
+    if (!limit.success) {
+      res.status(400).json({ error: "Use a storage limit in MB above 0, or null for none." });
+      return;
+    }
+    if (!setStorageLimit(req.params.id, limit.data)) {
+      res.status(404).json({ error: "This connection does not exist." });
+      return;
+    }
+    res.json({ storageLimitMb: limit.data });
+    return;
+  }
   const name = connectionName.safeParse(req.body?.name);
   if (!name.success) {
     res.status(400).json({ error: "Use a name of 1 to 40 characters." });
@@ -324,6 +341,69 @@ app.delete("/api/connections/:id", (req, res) => {
     return;
   }
   res.status(204).end();
+});
+
+// Databases on a saved server, to pick one whose schema to replicate.
+app.get("/api/connections/:id/databases", async (req, res) => {
+  const url = connectionUrl(req.params.id);
+  if (!url) {
+    res.status(404).json({ error: "This connection does not exist." });
+    return;
+  }
+  try {
+    const db = await connect(url);
+    try {
+      res.json(await listDatabases(db));
+    } finally {
+      await db.close().catch(() => {});
+    }
+  } catch (error) {
+    res.status(400).json({ error: error instanceof Error ? error.message : "Could not connect." });
+  }
+});
+
+// The design of a database (no rows) as a .sql attachment for the chat. The database is remembered as a
+// schema source, so exports never write test data into it.
+app.get("/api/connections/:id/schema", async (req, res) => {
+  const database = typeof req.query.database === "string" ? req.query.database.trim() : "";
+  const url = database ? connectionUrl(req.params.id, database) : undefined;
+  const name = getPublicTargets().connections.find((c) => c.id === req.params.id)?.name;
+  if (!url || !name) {
+    res.status(url ? 404 : 400).json({ error: url ? "This connection does not exist." : "Pick a database." });
+    return;
+  }
+  try {
+    const db = await connect(url);
+    try {
+      const snapshot = await readSchemaSnapshot(db, database);
+      if (!snapshot.tables.length) {
+        res.status(400).json({ error: `${database} has no tables to replicate.` });
+        return;
+      }
+      markSource(req.params.id, database);
+      const text = snapshotToSql(snapshot, name);
+      res.json({ name: `${database}-schema.sql`, size: Buffer.byteLength(text), text: text.slice(0, MAX_FILE_TEXT), truncated: text.length > MAX_FILE_TEXT, tables: snapshot.tables.length });
+    } finally {
+      await db.close().catch(() => {});
+    }
+  } catch (error) {
+    res.status(400).json({ error: error instanceof Error ? error.message : "Could not read the schema." });
+  }
+});
+
+// The SQL agent's capacity check without loading: expected storage vs what the target has left.
+app.get("/api/projects/:name/capacity", async (req, res) => {
+  const version = typeof req.query.version === "string" && /^v\d+$/.test(req.query.version) ? req.query.version : undefined;
+  if (!(await projectExists(req.params.name))) {
+    res.status(404).json({ error: "project not found" });
+    return;
+  }
+  try {
+    res.json(await previewCapacity(req.params.name, version));
+  } catch (error) {
+    if (!(error instanceof ExportError)) throw error;
+    res.status(error.status).json({ error: error.message });
+  }
 });
 
 const exportSchema = z.object({ version: z.string().regex(/^v\d+$/).optional() });

@@ -7,6 +7,7 @@ import { formatDuration, formatTime } from "@/lib/format";
 import { BackLink } from "./back-link";
 import { ActivityList } from "./activity-list";
 import { BatchTable } from "./batch-table";
+import { CapacityCard } from "./capacity-card";
 import { useRouter } from "next/navigation";
 import { useShell } from "./app-shell";
 import { Icon } from "./icons";
@@ -17,6 +18,7 @@ const POLL_MS = 1000;
 const STEPS: Record<string, string> = {
   inspect_target: "SQL agent is inspecting the target",
   plan_schema: "SQL agent is planning the schema",
+  check_capacity: "SQL agent is checking storage capacity",
   apply_schema: "SQL agent is creating tables",
   check_source: "Checking the source files",
   queue_batches: "Queueing batches",
@@ -47,6 +49,7 @@ const STEP_LABELS: Record<string, string> = {
   start_export: "Started",
   inspect_target: "Inspect target",
   plan_schema: "Plan schema",
+  check_capacity: "Check capacity",
   apply_schema: "Create schema",
   check_source: "Check source",
   queue_batches: "Queue batches",
@@ -153,6 +156,8 @@ export function ExportView({ id }: { id: string }) {
         <div><dt>Batches</dt><dd>{job.batches.filter((b) => b.status !== "split").length}<span className="muted">{failedBatches ? ` · ${failedBatches} failed` : retried ? ` · ${retried} retried` : ""}</span></dd></div>
         <div><dt>Avg batch time</dt><dd>{averageBatch !== undefined ? formatDuration(averageBatch) : "–"}</dd></div>
       </dl>
+
+      {job.capacity && <CapacityCard capacity={job.capacity} />}
 
       {total > 0 && running && (
         <div className="progress" role="progressbar" aria-valuemin={0} aria-valuemax={total} aria-valuenow={Math.min(loaded, total)} aria-label="Rows loaded">

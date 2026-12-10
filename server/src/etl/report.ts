@@ -16,6 +16,7 @@ const STEP_NAMES: Record<string, string> = {
   start_export: "Start export",
   inspect_target: "Inspect target (SQL agent)",
   plan_schema: "Plan schema (SQL agent)",
+  check_capacity: "Capacity check (SQL agent)",
   apply_schema: "Create schema (SQL agent)",
   check_source: "Check source files",
   queue_batches: "Queue batches",
@@ -231,7 +232,7 @@ export function exportReport(job: ExportJob): Promise<Buffer> {
   );
 
   heading("5. Quality checks");
-  const checks = job.activity.filter((a) => a.tool === "quality_check" || a.tool === "check_source" || a.tool === "add_relationships");
+  const checks = job.activity.filter((a) => a.tool === "check_capacity" || a.tool === "quality_check" || a.tool === "check_source" || a.tool === "add_relationships");
   if (checks.length) {
     table(
       [{ label: "Check", width: 22 }, { label: "Result", width: 68 }, { label: "Time", width: 10, align: "right" }],

@@ -208,7 +208,13 @@ export type Dialect = "postgres" | "mysql";
 
 export interface Targets {
   /** Saved connections by name. Connection strings never reach the browser. */
-  connections: { id: string; name: string; dialect: Dialect; projects: string[] }[];
+  connections: {
+    id: string; name: string; dialect: Dialect; projects: string[];
+    /** The storage limit the capacity check compares to; null when none is set. */
+    storageLimitMb: number | null;
+    /** Databases whose schema was read as a reference; never export targets. */
+    sources: string[];
+  }[];
   projects: Record<string, { connectionId: string; connectionName: string; database: string; dialect?: Dialect }>;
 }
 
@@ -265,10 +271,46 @@ export interface ExportJob {
   batches: BatchInfo[];
   issues: string[];
   error?: string;
+  capacity?: CapacityCheck;
   activity: Activity[];
 }
 
-export const addConnection = (name: string, dialect: Dialect, url: string) => sendJson<{ id: string; name: string }>("POST", "/api/connections", { name, dialect, url });
+/** The SQL agent's check before inserting: expected storage vs what the target has left. Bytes. */
+export interface CapacityCheck {
+  expectedBytes: number;
+  tables: { name: string; rows: number; bytes: number }[];
+  databaseBytes: number;
+  serverBytes: number;
+  freedBytes: number;
+  limitBytes?: number;
+  availableBytes?: number;
+  shortfallBytes?: number;
+  ok: boolean;
+  summary: string;
+}
+
+export const addConnection = (name: string, dialect: Dialect, url: string, storageLimitMb?: number) =>
+  sendJson<{ id: string; name: string }>("POST", "/api/connections", { name, dialect, url, storageLimitMb });
+
+export const setStorageLimit = (id: string, storageLimitMb: number | null) =>
+  sendJson<{ storageLimitMb: number | null }>("PATCH", `/api/connections/${encodeURIComponent(id)}`, { storageLimitMb });
+
+export const getDatabases = (id: string) => request<string[]>(`/api/connections/${encodeURIComponent(id)}/databases`);
+
+/** A database's design (no rows) as a .sql attachment to replicate. */
+export const getSchemaReference = (id: string, database: string) =>
+  request<Attachment & { tables: number }>(`/api/connections/${encodeURIComponent(id)}/schema?${query({ database })}`);
+
+export const getCapacity = (project: string, version?: string) =>
+  request<CapacityCheck & { version: string; target: string }>(`/api/projects/${encodeURIComponent(project)}/capacity${version ? `?${query({ version })}` : ""}`);
+
+export function formatBytes(bytes: number): string {
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let n = bytes;
+  let i = 0;
+  while (Math.abs(n) >= 1024 && i < units.length - 1) (n /= 1024), i++;
+  return `${i === 0 ? n : n.toFixed(n < 10 ? 2 : 1)} ${units[i]}`;
+}
 
 export const renameConnection = (id: string, name: string) => sendJson<{ name: string }>("PATCH", `/api/connections/${encodeURIComponent(id)}`, { name });
 

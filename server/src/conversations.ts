@@ -7,7 +7,7 @@ import type { Question } from "./pipeline/intake.js";
 import type { LogEntry } from "./pipeline/log.js";
 import { nameProject } from "./pipeline/naming.js";
 import { runPipeline, type RunResult, type Step } from "./pipeline/orchestrator.js";
-import { describeExport, getExport } from "./etl/exports.js";
+import { describeCapacity, describeExport, getExport, previewCapacity } from "./etl/exports.js";
 import { createProject, DATA_DIR, projectExists } from "./pipeline/storage.js";
 
 /** One LLM or tool call, shown as activity under a reply. Full details are in the project's logs.jsonl. */
@@ -145,6 +145,7 @@ export async function sendMessage(input: MessageInput, existing?: Conversation, 
   let project = input.project ?? existing?.project ?? jobs[0]?.project;
   // A new project is named after the request, such as "saas-dataset".
   if (!project || !(await projectExists(project))) project = await createProject(await nameProject(ask, text || files[0]?.name || ""));
+  const capacity = asksCapacity(text) ? await capacityContext(project) : undefined;
 
   // No await from here until the run is registered, so two requests cannot both pass the check.
   if (isBusy(project) || (existing && isRunning(existing))) throw new BusyError();
@@ -167,10 +168,22 @@ export async function sendMessage(input: MessageInput, existing?: Conversation, 
   const prompt = [
     input.text || (jobs.length ? "Explain how this export went." : "Create a dataset from the attached files."),
     ...jobs.map((j) => `Tagged ${describeExport(j.id)}`),
+    ...(capacity ? [capacity] : []),
     ...attachments.map((a) => `Attached file "${a.name}":\n${a.text}`),
   ].join("\n\n");
   void run(conversation, reply, prompt, files, ask);
   return conversation;
+}
+
+const asksCapacity = (text: string) => /\b(capacity|storage|disk|space|fit|enough room)\b/i.test(text);
+
+/** The SQL agent's capacity check for the project's target, as chat context. Never throws. */
+async function capacityContext(project: string): Promise<string> {
+  try {
+    return describeCapacity(await previewCapacity(project));
+  } catch (error) {
+    return `Capacity check by the SQL agent could not run: ${error instanceof Error ? error.message : String(error)}`;
+  }
 }
 
 export class BusyError extends Error {

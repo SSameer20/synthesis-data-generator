@@ -444,3 +444,21 @@ dialog p { min-height: 21px; margin-top: 6px; font-size: 13px; }
 .timeline-step { font-weight: 500; }
 .timeline-step .muted { font-weight: 400; font-size: 12px; }
 .timeline-time { font-variant-numeric: tabular-nums; }
+
+/* Storage check before inserting */
+.capacity-card { display: grid; gap: 8px; margin: 12px 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; }
+.capacity-card.short { border-color: #eab5b2; background: #fdf4f4; }
+.capacity-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.capacity-figures { display: flex; flex-wrap: wrap; gap: 8px 24px; margin: 0; }
+.capacity-figures dt { color: var(--muted); font-size: 12px; }
+.capacity-figures dd { margin: 0; font-weight: 600; }
+.capacity-bar { height: 6px; border-radius: 3px; background: #ecebef; overflow: hidden; }
+.capacity-bar span { display: block; height: 100%; background: #3c8f58; }
+.capacity-card.short .capacity-bar span { background: #c0392b; }
+.capacity-card .hint { padding: 0; }
+.capacity-card summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+.capacity-tables { margin: 6px 0 0; padding: 0; list-style: none; display: grid; gap: 4px; font-size: 13px; }
+.capacity-tables li { display: flex; justify-content: space-between; gap: 12px; }
+.connection-limit { display: flex; align-items: center; gap: 6px; font-size: 13px; }
+.connection-limit input { width: 90px; }
+.schema-dialog { width: min(480px, calc(100vw - 32px)); }

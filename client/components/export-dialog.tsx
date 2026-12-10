@@ -2,7 +2,8 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { errorMessage, getTargets, setTarget, startExport, toDatabaseName, type TargetInput, type Targets } from "@/lib/api";
+import { errorMessage, getCapacity, getTargets, setTarget, startExport, toDatabaseName, type CapacityCheck, type TargetInput, type Targets } from "@/lib/api";
+import { CapacityCard } from "./capacity-card";
 import { Icon } from "./icons";
 
 interface Props {
@@ -27,6 +28,7 @@ export function ExportDialog({ project, version, onClose }: Props) {
   const [connectionId, setConnectionId] = useState("");
   const [working, setWorking] = useState<"saving" | "starting" | null>(null);
   const [error, setError] = useState("");
+  const [capacity, setCapacity] = useState<CapacityCheck | "checking" | { error: string } | null>(null);
 
   useEffect(() => {
     dialog.current?.showModal();
@@ -41,6 +43,22 @@ export function ExportDialog({ project, version, onClose }: Props) {
   }, [project]);
 
   const current = targets?.projects[project];
+  const currentKey = current ? `${current.connectionId}/${current.database}` : "";
+
+  // The SQL agent's storage check, before anything is inserted.
+  useEffect(() => {
+    if (!currentKey || editing) return;
+    let live = true;
+    setCapacity("checking");
+    getCapacity(project, version).then(
+      (c) => live && setCapacity(c),
+      (e) => live && setCapacity({ error: errorMessage(e) }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [project, version, currentKey, editing]);
+  const tooBig = !!capacity && typeof capacity === "object" && "ok" in capacity && !capacity.ok;
   const database = toDatabaseName(project);
   const what = version ? `${project} ${version}` : `the latest version of ${project}`;
 
@@ -137,6 +155,8 @@ export function ExportDialog({ project, version, onClose }: Props) {
         </form>
       )}
 
+      {targets && !editing && current && capacity === "checking" && <p className="muted"><span className="spinner inline" /> SQL agent is checking storage capacity</p>}
+      {targets && !editing && current && capacity && typeof capacity === "object" && ("ok" in capacity ? <CapacityCard capacity={capacity} /> : <p className="hint">Storage check could not run: {capacity.error}</p>)}
       {targets && !editing && current && <p className="hint">Exports {what}. Tables with the same names in <code>{current.database}</code> are emptied or replaced.</p>}
       <p className="error-text" role="status">{error}</p>
       <div className="dialog-actions">
@@ -149,7 +169,7 @@ export function ExportDialog({ project, version, onClose }: Props) {
             </button>
           </>
         ) : (
-          <button type="button" className="button primary" disabled={working !== null || !current} onClick={() => void start()}>
+          <button type="button" className="button primary" disabled={working !== null || !current || tooBig} title={tooBig ? "Not enough storage in the target database" : undefined} onClick={() => void start()}>
             {working === "starting" ? "Starting…" : "Start export"}
           </button>
         )}

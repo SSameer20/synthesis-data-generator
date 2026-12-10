@@ -5,8 +5,10 @@ import path from "node:path";
 import { askModel, type AskLlm } from "../pipeline/llm.js";
 import { createLog, withLog, type LogEntry } from "../pipeline/log.js";
 import { DATA_DIR, projectDir } from "../pipeline/storage.js";
-import { connect } from "./database.js";
+import { checkCapacity, formatBytes, type CapacityCheck } from "./capacity.js";
+import { connect, friendly } from "./database.js";
 import { runEtl, type BatchInfo, type TableProgress, type ToolName } from "./etl-agent.js";
+import { inspectTarget, planSchema } from "./sql-agent.js";
 import { readSource } from "./source.js";
 import { getTarget } from "./targets.js";
 
@@ -42,6 +44,8 @@ export interface ExportJob {
   batches: BatchInfo[];
   issues: string[];
   error?: string;
+  /** Expected storage vs what the target has left, from the SQL agent's check_capacity. */
+  capacity?: CapacityCheck;
   activity: ExportActivity[];
 }
 
@@ -111,6 +115,7 @@ export class ExportError extends Error {
 export async function startExport(project: string, version: string | undefined, ask: AskLlm = askModel): Promise<ExportJob> {
   const target = getTarget(project);
   if (!target) throw new ExportError("Add a target database for this project first.");
+  if (target.isSource) throw new ExportError(`${target.database} is a database whose schema was read as a reference. Pick a new target database for the test data.`);
   const chosen = version ?? (await latestVersion(project));
   if (!chosen || !existsSync(path.join(projectDir(project), chosen, "schema.json"))) throw new ExportError("This project has no version to export.", 404);
   // Checked after the awaits, then registered without awaiting, so two clicks cannot both start.
@@ -130,11 +135,11 @@ export async function startExport(project: string, version: string | undefined, 
   };
   jobs.set(job.id, job);
   save();
-  void run(job, target.url, ask);
+  void run(job, target.url, ask, target.storageLimitBytes);
   return job;
 }
 
-async function run(job: ExportJob, url: string, ask: AskLlm) {
+async function run(job: ExportJob, url: string, ask: AskLlm, storageLimitBytes?: number) {
   const log = createLog(job.project, job.id, (entry) => addActivity(job, entry));
   log("etl", "Export started", { tool: "start_export", params: { version: job.version, target: job.target.label } });
   let db;
@@ -154,7 +159,11 @@ async function run(job: ExportJob, url: string, ask: AskLlm) {
         job.batches = batches;
         saveSoon();
       },
-    });
+      onCapacity: (capacity) => {
+        job.capacity = capacity;
+        save();
+      },
+    }, { storageLimitBytes });
     Object.assign(job, { status: result.ok && !result.issues.length ? "done" : "partial", tables: result.tables, issues: result.issues });
     log("etl", "Export finished", { status: job.status, issues: result.issues });
   } catch (error) {
@@ -218,9 +227,42 @@ export function describeExport(id: string): string | undefined {
     `Export job "${job.name}": project ${job.project} ${job.version} into database ${job.target.database} (${job.target.dialect}). Status ${job.status}${job.step ? `, now at ${job.step}` : ""}. Started ${job.startedAt}, took ${took}.`,
     job.error && `Error: ${job.error}`,
     job.tables.length > 0 && `Tables (source rows, valid, loaded, in target, schema action, check):\n${job.tables.map((t) => `- ${t.name}: ${t.sourceRows}, ${t.validRows}, ${t.loadedRows}, ${t.targetRows ?? "?"}, ${t.action ?? "?"}, ${t.status}`).join("\n")}`,
+    job.capacity && `Storage (SQL agent capacity check): ${job.capacity.summary}`,
     `Batches: ${job.batches.length} (${job.batches.filter((b) => b.status === "done").length} done, ${job.batches.filter((b) => b.status === "failed").length} failed, ${job.batches.filter((b) => b.status === "split").length} split for retry).`,
     problems.length > 0 && `Batches that failed or were retried:\n${problems.slice(0, MAX_CONTEXT_BATCHES).map((b) => `- ${b.id} ${b.table} rows ${b.firstRow}-${b.lastRow}, ${b.attempts} tries, ${b.status}${b.error ? `: ${b.error}` : ""}`).join("\n")}${problems.length > MAX_CONTEXT_BATCHES ? `\n(${problems.length - MAX_CONTEXT_BATCHES} more)` : ""}`,
     job.issues.length > 0 && `Issues:\n${job.issues.map((i) => `- ${i}`).join("\n")}`,
     tools.length > 0 && `Agent steps in order: ${tools.join(" > ")}`,
   ].filter(Boolean).join("\n");
+}
+
+/**
+ * The SQL agent's capacity check without loading anything: expected storage for a version vs what the
+ * project's target has left. Reads the target, changes nothing.
+ */
+export async function previewCapacity(project: string, version?: string): Promise<CapacityCheck & { version: string; target: string }> {
+  const target = getTarget(project);
+  if (!target) throw new ExportError("Add a target database for this project first.");
+  const chosen = version ?? (await latestVersion(project));
+  if (!chosen || !existsSync(path.join(projectDir(project), chosen, "schema.json"))) throw new ExportError("This project has no version to export.", 404);
+  const source = await readSource(project, chosen);
+  const db = await connect(target.url).catch((error: Error) => {
+    throw new ExportError(error.message);
+  });
+  try {
+    const plan = planSchema(db, source.dataset, await inspectTarget(db, source.dataset));
+    return { ...(await checkCapacity(db, source, plan, target.storageLimitBytes)), version: chosen, target: target.label };
+  } catch (error) {
+    throw new ExportError(friendly(error).message);
+  } finally {
+    await db.close().catch(() => {});
+  }
+}
+
+/** A capacity check as text for the chat. */
+export function describeCapacity(c: CapacityCheck & { version: string; target: string }): string {
+  return [
+    `Capacity check by the SQL agent for ${c.version} into ${c.target}: ${c.summary}`,
+    `Expected storage ${formatBytes(c.expectedBytes)}; available ${c.availableBytes === undefined ? "unknown (no storage limit set)" : formatBytes(c.availableBytes)}; target database now ${formatBytes(c.databaseBytes)}; space freed by replaced tables ${formatBytes(c.freedBytes)}.`,
+    `Per table (rows, estimated size):\n${c.tables.map((t) => `- ${t.name}: ${t.rows}, ${formatBytes(t.bytes)}`).join("\n")}`,
+  ].join("\n");
 }
