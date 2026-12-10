@@ -4,10 +4,11 @@ import path from "node:path";
 import { redactPii, RejectedError } from "./pipeline/guardrail.js";
 import { askModel, type AskLlm } from "./pipeline/llm.js";
 import type { Question } from "./pipeline/intake.js";
-import type { LogEntry } from "./pipeline/log.js";
 import { nameProject } from "./pipeline/naming.js";
 import { runPipeline, type RunResult, type Step } from "./pipeline/orchestrator.js";
-import { describeCapacity, describeExport, getExport, previewCapacity } from "./etl/exports.js";
+import { answerCapacity, asksCapacity } from "./capacity/agent.js";
+import { describeExport, getExport } from "./etl/exports.js";
+import { createLog, type LogEntry } from "./pipeline/log.js";
 import { createProject, DATA_DIR, projectExists } from "./pipeline/storage.js";
 
 /** One LLM or tool call, shown as activity under a reply. Full details are in the project's logs.jsonl. */
@@ -145,7 +146,15 @@ export async function sendMessage(input: MessageInput, existing?: Conversation, 
   let project = input.project ?? existing?.project ?? jobs[0]?.project;
   // A new project is named after the request, such as "saas-dataset".
   if (!project || !(await projectExists(project))) project = await createProject(await nameProject(ask, text || files[0]?.name || ""));
-  const capacity = asksCapacity(text) ? await capacityContext(project) : undefined;
+  // Space questions go to the capacity agent first; its measured facts become context for the reply.
+  const replyId = randomUUID();
+  const capacityLog: LogEntry[] = [];
+  const capacity = asksCapacity(text)
+    ? await answerCapacity(ask, createLog(project, replyId, (e) => capacityLog.push(e)), text, project).then(
+        (a) => a.context,
+        (error) => `Capacity check could not run: ${error instanceof Error ? error.message : String(error)}`,
+      )
+    : undefined;
 
   // No await from here until the run is registered, so two requests cannot both pass the check.
   if (isBusy(project) || (existing && isRunning(existing))) throw new BusyError();
@@ -158,7 +167,8 @@ export async function sendMessage(input: MessageInput, existing?: Conversation, 
     updatedAt: time,
     messages: [],
   };
-  const reply: AssistantMessage = { id: randomUUID(), role: "assistant", time, project, status: "running", step: "guardrail", text: "", activity: [] };
+  const reply: AssistantMessage = { id: replyId, role: "assistant", time, project, status: "running", step: "guardrail", text: "", activity: [] };
+  for (const entry of capacityLog) addActivity(reply.activity, entry);
   conversation.messages.push({ id: randomUUID(), role: "user", time, text, project: input.project, ...(jobs.length && { jobs: jobs.map((j) => ({ id: j.id, name: redactPii(j.name) })) }), attachments: files }, reply);
   conversation.project = project;
   conversation.updatedAt = time;
@@ -173,17 +183,6 @@ export async function sendMessage(input: MessageInput, existing?: Conversation, 
   ].join("\n\n");
   void run(conversation, reply, prompt, files, ask);
   return conversation;
-}
-
-const asksCapacity = (text: string) => /\b(capacity|storage|disk|space|fit|enough room)\b/i.test(text);
-
-/** The SQL agent's capacity check for the project's target, as chat context. Never throws. */
-async function capacityContext(project: string): Promise<string> {
-  try {
-    return describeCapacity(await previewCapacity(project));
-  } catch (error) {
-    return `Capacity check by the SQL agent could not run: ${error instanceof Error ? error.message : String(error)}`;
-  }
 }
 
 export class BusyError extends Error {

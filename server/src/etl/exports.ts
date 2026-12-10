@@ -5,7 +5,7 @@ import path from "node:path";
 import { askModel, type AskLlm } from "../pipeline/llm.js";
 import { createLog, withLog, type LogEntry } from "../pipeline/log.js";
 import { DATA_DIR, projectDir } from "../pipeline/storage.js";
-import { checkCapacity, formatBytes, type CapacityCheck } from "./capacity.js";
+import { checkCapacity, type CapacityCheck } from "./capacity.js";
 import { connect, friendly } from "./database.js";
 import { runEtl, type BatchInfo, type TableProgress, type ToolName } from "./etl-agent.js";
 import { inspectTarget, planSchema } from "./sql-agent.js";
@@ -167,7 +167,7 @@ async function run(job: ExportJob, url: string, database: string, ask: AskLlm) {
         job.capacity = capacity;
         save();
       },
-    });
+    }, { database });
     Object.assign(job, { status: result.ok && !result.issues.length ? "done" : "partial", tables: result.tables, issues: result.issues });
     log("etl", "Export finished", { status: job.status, issues: result.issues });
   } catch (error) {
@@ -264,13 +264,4 @@ export async function previewCapacity(project: string, version?: string): Promis
   } finally {
     await db.close().catch(() => {});
   }
-}
-
-/** A capacity check as text for the chat. */
-export function describeCapacity(c: CapacityCheck & { version: string; target: string }): string {
-  return [
-    `Capacity check by the SQL agent for ${c.version} into ${c.target}: ${c.summary}`,
-    `Expected storage ${formatBytes(c.expectedBytes)}; available ${c.availableBytes === undefined ? `unknown (${c.measuredBy})` : `${formatBytes(c.availableBytes)} (${c.measuredBy})`}; target database now ${formatBytes(c.databaseBytes)}; space freed by replaced tables ${formatBytes(c.freedBytes)}.`,
-    `Per table (rows, estimated size):\n${c.tables.map((t) => `- ${t.name}: ${t.rows}, ${formatBytes(t.bytes)}`).join("\n")}`,
-  ].join("\n");
 }

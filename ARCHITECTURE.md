@@ -41,6 +41,29 @@ data/                  (git-ignored, override with DATA_DIR)
       subscription.csv
 ```
 
+## Capacity check (`server/src/capacity/`)
+
+```
+chat question about space -> capacity agent: LLM picks target database, row count, insert or not
+  -> provider from the connection string (code) -> LLM picks optional tools; required tools always run
+  -> fixed-SQL tools fill metrics -> estimate from CSV values (scaled) or schema -> decide (code)
+  -> facts go to intake as context -> reply; "insert" starts an export when not rejected
+```
+
+The LLM only understands, plans and picks tools. Every query, the provider, the estimate and the decision are code.
+
+| File | Does |
+| --- | --- |
+| `types.ts` | `Provider` (scheme, size model, tools, connect), `CapacityTool` (fixed SQL into `Metrics`), `CapacityCheck` |
+| `engine.ts` | `estimateTable` from real values (row overhead, PK/UNIQUE/FK indexes per product, x1.25 fill) or `estimateFromSchema`; `runTools` (a failing tool becomes a note); `decide`: available = smallest limit + space of replaced tables; reject if required > available, warn if > 80% or no limit could be read, else safe |
+| `providers/postgres.ts` | `database_size`, `table_sizes`, `disk_free` (`df` through `COPY FROM PROGRAM`; superuser or `pg_execute_server_program` + `pg_read_all_settings`), optional `tablespaces`, `server_size` |
+| `providers/sqlserver.ts` | `database_files` (size, SpaceUsed, max size; capped growth is a limit), `volume_free` (`sys.dm_os_volume_stats`, needs VIEW SERVER STATE, plus free space inside files), `edition_limit` (Azure MaxSizeInBytes, Express 10 GB), `table_sizes`, optional `log_space`. `sqlserver://user:pass@host:1433/db?trustServerCertificate=true` (`mssql` driver) |
+| `providers/oracle.ts` | `schema_size`, `default_tablespace`, `user_quota` (`user_ts_quotas`, UNLIMITED TABLESPACE), `tablespace_free` (`dba_free_space` + autoextend room in `dba_data_files`, else `user_free_space`), `table_sizes`. `oracle://user:pass@host:1521/SERVICE` (`oracledb` thin mode) |
+| `providers/mysql.ts` | `database_size`, `table_sizes`, `tablespace_limit` (capped `innodb_data_file_path`); free disk is not readable over SQL, so usually a warning |
+| `agent.ts` | The chat capacity agent above. Targets: the project's export target, then saved connections |
+
+SQL Server and Oracle connections can be saved and checked; loading into them is not supported yet (export targets stay PostgreSQL and MySQL). Adding a product = one provider file in `PROVIDERS`.
+
 ## ETL export (`server/src/etl/`)
 
 ```
@@ -55,7 +78,7 @@ export button -> ETL agent (tool loop) -> SQL agent: inspect_target -> plan_sche
 | `database.ts` | One `Db` interface over `pg` and `mysql2`. Dates come back as text |
 | `dialect.ts` | Type mapping (FK columns take the parent key's type; MySQL keys get `VARCHAR(255)`), `CREATE TABLE` with PK, NOT NULL, UNIQUE; FK statements; idempotent multi-row inserts (`ON CONFLICT DO NOTHING` / `INSERT IGNORE`); value normalising for comparisons |
 | `sql-agent.ts` | Inspect: tables, columns, row counts. Plan per table: `create` (missing), `keep` (same columns, empty), `empty` (same columns, has rows), `recreate` (other columns). Apply drops old FKs first. FKs are added after loading (so self references and load order do not matter); a FK with orphan rows is skipped and reported |
-| `capacity.ts` | SQL agent tool `check_capacity`, before any change to the target. Estimates storage per table from the CSV values and the column types the target gets (row overhead, PK/UNIQUE indexes, MySQL FK indexes, x1.25 fill). Available = free disk space on the database host, read through the connection string alone (Postgres: `df -Pk` on `data_directory` via `COPY FROM PROGRAM`, needs superuser or `pg_execute_server_program` + `pg_read_all_settings`; a short-lived `sdg_df_*` table holds the output) + size of tables the plan empties or replaces. No manual limits. Short: the export fails with the shortfall and nothing is inserted. When the server cannot tell (MySQL, managed Postgres without those roles) the check reports the expected size and why free space is unknown, and does not block |
+| `capacity.ts` | SQL agent tool `check_capacity`, before any change to the target: runs the target product's capacity tools from `src/capacity/` and stops the export when the decision is reject. Nothing is inserted then |
 | `introspect.ts` | Schema reference: reads a saved connection's database from the catalog (tables, columns with DDL types, NOT NULL, PK, UNIQUE, CHECK, FKs, enum values as CHECK, comments, estimated row counts; never rows) and writes it as CREATE TABLE statements, attached to a chat message as `<db>-schema.sql`. Intake replicates it. The database is saved as a schema source: an export never targets it (a project named like it gets `<name>_test_data`) |
 | `source.ts` | Reads the version's CSVs in schema column order. `check_source` leaves out rows the target would refuse (repeated key, missing required value, wrong type), so one bad row never fails a batch; counts FK orphans |
 | `queue.ts` | Worker queue with tries and growing pauses. A failed job never stops the others |
@@ -75,7 +98,7 @@ export button -> ETL agent (tool loop) -> SQL agent: inspect_target -> plan_sche
 - `GET`, `PUT /api/settings`: provider and key. Keys are never returned.
 - `PATCH /api/projects/:name` `{ "name": "..." }`: rename. 409 if the name is taken or the project is busy.
 - `POST /api/connections` `{ name, dialect, url }`: save a server from Settings under a unique name, after a test connection (the type must match the URL). `PATCH /api/connections/:id` `{ name }`: rename. `GET /api/connections/:id/databases`: databases on the server. `GET /api/connections/:id/schema?database=`: the database's schema as a .sql attachment `{ name, size, text, truncated, tables }`; marks it a schema source. The browser only ever gets names, types and database names, never the connection string. `DELETE /api/connections/:id`: only when no project uses it.
-- `GET /api/projects/:name/capacity?version=`: SQL agent capacity check without loading: expected vs available storage, per table, verdict. A chat message about capacity, storage or space adds this check for the project as context. Export jobs carry `capacity`.
+- `GET /api/projects/:name/capacity?version=`: capacity check of the project's target without loading (decision, limits, tools, per table). A chat message about capacity, storage or space runs the capacity agent; its facts are context for the reply. Export jobs carry `capacity`.
 - `GET /api/targets`: saved connections and project targets, without passwords. `PUT /api/projects/:name/target` `{ name, url, createDatabase }` or `{ connectionId }`: test, create the database if asked, save. `DELETE` to remove.
 - `POST /api/projects/:name/exports` `{ version? }`: start the ETL agent (latest version without one). `GET /api/exports/:id`: poll until not `running` (`done`, `partial`, `failed`). `GET /api/projects/:name/exports`: history.
 - `PATCH /api/exports/:id` `{ name }`: rename an export job (default `<project> <version>`).

@@ -8,6 +8,8 @@ import { RenameDialog } from "./rename-dialog";
 const TYPES: Record<Dialect, { name: string; example: string }> = {
   postgres: { name: "PostgreSQL", example: "postgresql://user:password@host:5432/database" },
   mysql: { name: "MySQL", example: "mysql://user:password@host:3306/database" },
+  sqlserver: { name: "SQL Server", example: "sqlserver://user:password@host:1433/database?trustServerCertificate=true" },
+  oracle: { name: "Oracle", example: "oracle://user:password@host:1521/SERVICE_NAME" },
 };
 
 /** Saved database servers. Export picks one per project and creates a database on it. */

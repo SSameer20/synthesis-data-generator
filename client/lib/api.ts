@@ -204,12 +204,14 @@ export const renameProject = (project: string, name: string) =>
 /** Deletes the project folder with all its versions. */
 export const deleteProject = (project: string) => request<null>(`/api/projects/${encodeURIComponent(project)}`, { method: "DELETE" });
 
-export type Dialect = "postgres" | "mysql";
+export type Dialect = "postgres" | "mysql" | "sqlserver" | "oracle";
 
 export interface Targets {
   /** Saved connections by name. Connection strings never reach the browser. */
   connections: {
     id: string; name: string; dialect: Dialect; projects: string[];
+    /** The ETL agent can load into it (PostgreSQL, MySQL); the others get capacity checks only. */
+    exportable: boolean;
     /** Databases whose schema was read as a reference; never export targets. */
     sources: string[];
   }[];
@@ -275,15 +277,19 @@ export interface ExportJob {
 
 /** The SQL agent's check before inserting: expected storage vs what the target has left. Bytes. */
 export interface CapacityCheck {
+  provider: Dialect;
   expectedBytes: number;
   tables: { name: string; rows: number; bytes: number }[];
-  databaseBytes: number;
-  serverBytes: number;
+  databaseBytes?: number;
   freedBytes: number;
-  /** Size of the disk holding the database, when the server reports it. */
-  diskBytes?: number;
-  /** Free disk space plus space freed by replaced tables; unknown when the server does not tell. */
+  /** Ceilings the provider's tools found; the smallest decides. */
+  limits: { name: string; bytes: number }[];
+  /** Smallest ceiling plus space freed by replaced tables; unknown when the server does not tell. */
   availableBytes?: number;
+  usage?: number;
+  /** Decided in code: safe, warn (over 80% or unknown) or reject (does not fit). */
+  decision: "safe" | "warn" | "reject";
+  steps: { tool: string; found: string; error?: string }[];
   shortfallBytes?: number;
   /** How free space was measured, or why it could not be. */
   measuredBy: string;

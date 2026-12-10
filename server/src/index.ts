@@ -287,12 +287,12 @@ app.delete("/api/projects/:name/target", (req, res) => {
   res.status(204).end();
 });
 
-const connectionSchema = z.object({ name: connectionName, dialect: z.enum(["postgres", "mysql"]), url: urlInput });
+const connectionSchema = z.object({ name: connectionName, dialect: z.enum(["postgres", "mysql", "sqlserver", "oracle"]), url: urlInput });
 
 app.post("/api/connections", async (req, res) => {
   const input = connectionSchema.safeParse(req.body);
   if (!input.success) {
-    res.status(400).json({ error: "Give the connection a name of up to 40 characters, and use a postgresql:// or mysql:// connection string with a host." });
+    res.status(400).json({ error: "Give the connection a name of up to 40 characters, and use a postgresql://, mysql://, sqlserver:// or oracle:// connection string with a host." });
     return;
   }
   try {

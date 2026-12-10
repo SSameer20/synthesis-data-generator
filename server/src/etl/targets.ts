@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import * as z from "zod";
+import { providerById, providerFor, type ProviderId } from "../capacity/index.js";
 import { connect, dialectOf, friendly, type Dialect } from "./database.js";
 import { quote } from "./dialect.js";
 
@@ -66,12 +67,15 @@ export const urlInput = z
   .max(2000)
   .refine((url) => {
     try {
-      dialectOf(url);
+      providerFor(url);
       return !!new URL(url).hostname;
     } catch {
       return false;
     }
-  }, "Use a postgresql:// or mysql:// connection string with a host.");
+  }, "Use a postgresql://, mysql://, sqlserver:// or oracle:// connection string with a host.");
+
+/** Products the ETL agent can load into. The others get capacity checks only. */
+export const canLoad = (url: string) => ["postgres", "mysql"].includes(providerFor(url).id);
 
 export interface Target {
   /** Full connection string to the project's database. Server only. */
@@ -107,7 +111,8 @@ export function getPublicTargets() {
     connections: store.connections.map((c) => ({
       id: c.id,
       name: nameOf(c),
-      dialect: dialectOf(c.url),
+      dialect: providerFor(c.url).id,
+      exportable: canLoad(c.url),
       sources: store.sources.filter((s) => s.connectionId === c.id).map((s) => s.database),
       projects: Object.entries(store.projects).filter(([, p]) => p.connectionId === c.id).map(([name]) => name),
     })),
@@ -162,11 +167,13 @@ export async function setTarget(project: string, input: TargetInput): Promise<Ta
   if ("connectionId" in input) {
     connection = store.connections.find((c) => c.id === input.connectionId);
     if (!connection) throw new TargetError("This saved connection no longer exists.");
+    assertCanLoad(connection.url);
     database = toDatabaseName(project);
     // A schema read from production must not be overwritten: test data goes to its own database.
     if (isSource(store, connection.id, database)) database = `${database}_test_data`.slice(0, 63);
     await ensureDatabase(connection.url, database);
   } else {
+    assertCanLoad(input.url);
     const named = databaseOf(input.url);
     database = input.createDatabase || !named ? toDatabaseName(project) : named;
     const known = store.connections.find((c) => c.url === input.url);
@@ -211,11 +218,18 @@ function assertNameFree(store: Store, name: string, except?: string) {
   }
 }
 
-export async function addConnection(name: string, dialect: Dialect, url: string): Promise<{ id: string; name: string }> {
-  if (dialectOf(url) !== dialect) throw new TargetError(`This is not a ${dialect === "postgres" ? "postgresql://" : "mysql://"} connection string.`);
-  // Postgres needs some database to connect to; MySQL none.
-  const db = await connect(dialect === "postgres" ? withDatabase(url, databaseOf(url) || "postgres") : url);
-  await db.close();
+function assertCanLoad(url: string) {
+  if (!canLoad(url)) throw new TargetError(`Loading into ${providerFor(url).label} is not supported yet; ask the chat about its capacity instead. Export to PostgreSQL or MySQL.`);
+}
+
+export async function addConnection(name: string, dialect: ProviderId, url: string): Promise<{ id: string; name: string }> {
+  const provider = providerFor(url);
+  if (provider.id !== dialect) throw new TargetError(`This connection string is ${provider.label}, not ${providerById(dialect).label}.`);
+  // Postgres needs some database to connect to; the others connect without one.
+  const probe = await provider.connect(dialect === "postgres" ? withDatabase(url, databaseOf(url) || "postgres") : url).catch((error) => {
+    throw friendly(error);
+  });
+  await probe.close();
   const store = read();
   const same = store.connections.find((c) => c.url === url);
   if (same) throw new TargetError(`This connection is already saved as "${nameOf(same)}".`);

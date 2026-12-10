@@ -2,7 +2,7 @@ import * as z from "zod";
 import type { AskLlm } from "../pipeline/llm.js";
 import type { Log } from "../pipeline/log.js";
 import type { Table } from "../pipeline/schema.js";
-import { checkCapacity, type CapacityCheck, type FreeSpace } from "./capacity.js";
+import { checkCapacity, type CapacityCheck } from "./capacity.js";
 import type { Db } from "./database.js";
 import { batchRows, insertSql, normalize, primaryKey, quote, toDbValue } from "./dialect.js";
 import { runQueue, type Job } from "./queue.js";
@@ -87,8 +87,10 @@ export interface EtlEvents {
 }
 
 export interface EtlOptions {
-  /** How free disk space is read; tests replace it. */
-  measureFreeSpace?: (db: Db) => Promise<FreeSpace>;
+  /** The capacity check; tests replace it. */
+  checkCapacity?: typeof checkCapacity;
+  /** Database name for reports. */
+  database?: string;
 }
 
 /** The target has too little space; nothing was changed. */
@@ -213,10 +215,10 @@ export async function runEtl(db: Db, source: Source, ask: AskLlm, log: Log, even
       return { summary: state.plan.tables.map((t) => `${t.name}: ${t.action}`).join(", "), params: { statements: state.plan.statements.filter((s) => !s.startsWith("--")) } };
     },
     check_capacity: async () => {
-      const capacity = await checkCapacity(db, source, state.plan, options.measureFreeSpace);
+      const capacity = await (options.checkCapacity ?? checkCapacity)(db, source, state.plan, options.database);
       state.capacity = capacity;
       events.onCapacity?.(capacity);
-      const params = { expectedBytes: capacity.expectedBytes, availableBytes: capacity.availableBytes, diskBytes: capacity.diskBytes, freedBytes: capacity.freedBytes, ok: capacity.ok };
+      const params = { expectedBytes: capacity.expectedBytes, availableBytes: capacity.availableBytes, freedBytes: capacity.freedBytes, decision: capacity.decision, tools: capacity.steps.map((s) => s.tool) };
       if (!capacity.ok) throw new CapacityError(capacity); // before apply_schema, so the target is untouched
       return { summary: capacity.summary, params };
     },

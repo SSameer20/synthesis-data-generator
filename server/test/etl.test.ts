@@ -24,6 +24,7 @@ const { allowedTools, runEtl } = await import("../src/etl/etl-agent.js");
 const { connect } = await import("../src/etl/database.js");
 const targets = await import("../src/etl/targets.js");
 const capacity = await import("../src/etl/capacity.js");
+const decideModule = await import("../src/capacity/engine.js");
 const introspect = await import("../src/etl/introspect.js");
 after(() => rm(dir, { recursive: true }));
 
@@ -110,7 +111,7 @@ test("tool order: code allows only safe next steps", () => {
   assert.deepEqual(allowedTools({ ...loaded, quality, repairs: 2 }), ["add_relationships"]);
 });
 
-test("capacity: storage estimated from the CSV values, compared with what the limit leaves", async () => {
+test("capacity: storage estimated from the CSV values", async () => {
   await writeVersion("sized", "v1", dataset, { users: usersCsv, orders: ordersCsv });
   const source = await readSource("sized", "v1");
   for (const d of ["postgres", "mysql"] as const) {
@@ -125,20 +126,6 @@ test("capacity: storage estimated from the CSV values, compared with what the li
   const [, small] = capacity.estimateStorage("postgres", source);
   const [, large] = capacity.estimateStorage("postgres", big);
   assert.ok(Math.abs(large.bytes / small.bytes - 10) < 0.5);
-
-  const base = { expectedBytes: 5_000_000, tables: [{ name: "t", rows: 100, bytes: 5_000_000 }], databaseBytes: 1_000_000, serverBytes: 8_000_000, freedBytes: 0 };
-  const unknown = capacity.compareCapacity(base, { how: "MySQL does not report free disk space over SQL" });
-  assert.equal(unknown.ok, true);
-  assert.equal(unknown.availableBytes, undefined);
-  assert.match(unknown.summary, /Free space is unknown: MySQL .* at least 4\.77 MB free/);
-  // 1M rows needing 200 MB on a server with 100 MB left: stopped, with the shortfall.
-  const short = capacity.compareCapacity({ ...base, expectedBytes: 200 * 2 ** 20 }, { freeBytes: 100 * 2 ** 20, diskBytes: 50 * 2 ** 30, how: "df" });
-  assert.deepEqual([short.ok, short.availableBytes, short.shortfallBytes], [false, 100 * 2 ** 20, 100 * 2 ** 20]);
-  assert.match(short.summary, /Not enough storage: expected 200\.0 MB .* only 100\.0 MB is available on a 50\.0 GB disk \(short by 100\.0 MB\)/);
-  // Tables that are emptied give their space back.
-  assert.equal(capacity.compareCapacity({ ...base, freedBytes: 3_000_000 }, { freeBytes: 2_000_000, how: "df" }).ok, true);
-  // df -Pk output, including a mount point with spaces.
-  assert.deepEqual(capacity.parseDf("Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/disk3s5 239362496 207781492 5933108 98% /Volumes/My Data"), { diskBytes: 239362496 * 1024, freeBytes: 5933108 * 1024 });
 });
 
 test("schema reference: catalog snapshot becomes CREATE TABLE statements", () => {
@@ -232,7 +219,7 @@ const url = process.env.PG_TEST_URL;
 test("live Postgres: lost writes, failing batches, bad rows and a changed schema are all handled", { skip: !url && "PG_TEST_URL not set" }, async () => {
   const project = `etltest-${process.pid}`;
   await writeVersion(project, "v1", dataset, { users: usersCsv, orders: ordersCsv });
-  await assert.rejects(targets.addConnection("pg", "mysql", url!), /not a mysql/);
+  await assert.rejects(targets.addConnection("pg", "mysql", url!), /is PostgreSQL, not MySQL/);
   const saved = await targets.addConnection("local pg", "postgres", url!);
   await assert.rejects(targets.addConnection("other", "postgres", url!), /already saved as "local pg"/);
   const listed = targets.getPublicTargets();
@@ -263,23 +250,27 @@ test("live Postgres: lost writes, failing batches, bad rows and a changed schema
         return db.query(sql, params);
       },
     };
-    // A limit far too small stops the export before any table is created.
+    // A server with almost no room left stops the export before any table is created.
     let seen: any;
+    const tiny = async (...args: Parameters<typeof capacity.checkCapacity>) => {
+      const real = await capacity.checkCapacity(...args);
+      return decideModule.decide({ provider: "postgres", database: "x", tables: real.tables, steps: real.steps, metrics: { tableBytes: new Map(), limits: [{ name: "test disk", bytes: 100 }], notes: [], facts: {} } });
+    };
     await assert.rejects(
-      runEtl(db, await readSource(project, "v1"), ask, () => {}, { ...events, onCapacity: (c: any) => (seen = c) }, { measureFreeSpace: async () => ({ freeBytes: 100, how: "test" }) }),
-      /Not enough storage:.*short by/,
+      runEtl(db, await readSource(project, "v1"), ask, () => {}, { ...events, onCapacity: (c: any) => (seen = c) }, { checkCapacity: tiny }),
+      /Rejected: not enough storage.*short by/,
     );
-    assert.equal(seen.ok, false);
-    assert.ok(seen.serverBytes > 0 && seen.expectedBytes > 0);
+    assert.equal(seen.decision, "reject");
+    assert.ok(seen.expectedBytes > 0 && seen.steps.some((s: any) => s.tool === "disk_free"));
     assert.equal((await db.query(`SELECT 1 FROM information_schema.tables WHERE table_name IN ('users', 'orders') AND table_schema = current_schema()`)).length, 0);
 
     // The real check reads the server's free disk through the connection (the test user is a superuser).
-    const free = await capacity.measureFreeSpace(db);
-    assert.ok(free.freeBytes! > 0 && free.diskBytes! >= free.freeBytes!, free.how);
+    const real = await capacity.checkCapacity(db, await readSource(project, "v1"), undefined);
+    assert.ok(real.availableBytes! > 0 && real.limits.some((l) => /free disk/.test(l.name)), real.summary);
     assert.equal((await db.query(`SELECT 1 FROM pg_tables WHERE tablename LIKE 'sdg_df_%'`)).length, 0); // its helper table is gone
 
     const result = await runEtl(faulty as any, await readSource(project, "v1"), ask, () => {}, events);
-    assert.equal(result.capacity!.ok, true);
+    assert.equal(result.capacity!.decision, "safe");
     assert.ok(result.capacity!.availableBytes! > 0);
     assert.deepEqual(result.tables.map((t) => [t.name, t.targetRows]), [["users", 3], ["orders", 4]]);
     // The failed batch is split for the retry; the repair round has its own batch.

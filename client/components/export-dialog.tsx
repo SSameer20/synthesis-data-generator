@@ -13,7 +13,7 @@ interface Props {
   onClose: () => void;
 }
 
-const DIALECTS = { postgres: "PostgreSQL", mysql: "MySQL" };
+const DIALECTS = { postgres: "PostgreSQL", mysql: "MySQL", sqlserver: "SQL Server", oracle: "Oracle" };
 
 /** Picks the project's target database, then starts the ETL agent. */
 export function ExportDialog({ project, version, onClose }: Props) {
@@ -35,7 +35,7 @@ export function ExportDialog({ project, version, onClose }: Props) {
     getTargets()
       .then((t) => {
         setTargets(t);
-        setConnectionId(t.connections[0]?.id ?? "");
+        setConnectionId(t.connections.find((c) => c.exportable)?.id ?? "");
         if (!t.projects[project]) setEditing(true);
         if (!t.projects[project] && t.connections.length) setMode("reuse");
       })
@@ -146,7 +146,7 @@ export function ExportDialog({ project, version, onClose }: Props) {
               <label htmlFor="connection-id">Connection</label>
               <select id="connection-id" value={connectionId} onChange={(e) => setConnectionId(e.target.value)}>
                 {targets.connections.map((c) => (
-                  <option key={c.id} value={c.id}>{c.name} · {DIALECTS[c.dialect]}{c.projects.length ? ` (used by ${c.projects.join(", ")})` : ""}</option>
+                  <option key={c.id} value={c.id} disabled={!c.exportable}>{c.name} · {DIALECTS[c.dialect]}{!c.exportable ? " (capacity checks only)" : c.projects.length ? ` (used by ${c.projects.join(", ")})` : ""}</option>
                 ))}
               </select>
               <p className="hint">Creates the database <code>{database}</code> on that server for this project.</p>
