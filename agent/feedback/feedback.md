@@ -154,3 +154,9 @@
 - **A saved local key is only sent to the address it was saved for**; cloud keys never go to a local server.
 - **Row limit raised from 100,000 to 5 million**, now that generating, browsing, search, downloads and exports no longer hold whole files.
 - **Not tested:** a real local model (none installed here; a stand-in server was used, also in the tests), MySQL exports at this size.
+
+# Task 16: decision log
+
+- **Ollama's own API instead of `/v1`**: checked on Ollama 0.40.22 that `/v1` ignores `think` and the model thinks anyway. Other local servers stay on `/v1`, which has no such switch.
+- **Rules decide, not a model**: asking a model first would cost the time this saves. Unclear requests get `false`.
+- **Only the current request counts**: older messages, tool results and text the guardrail judges do not turn thinking on.

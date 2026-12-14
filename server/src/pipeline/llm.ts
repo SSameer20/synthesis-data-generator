@@ -1,5 +1,7 @@
 import type { AIMessage, AIMessageChunk } from "@langchain/core/messages";
+import type { ChatOpenAI } from "@langchain/openai";
 import * as z from "zod";
+import { createOllamaModel, isOllama, needsThinking, refusesThinking } from "../agent/ollama.js";
 import { createChatModel, createLocalModel, LOCAL_TIMEOUT_MS } from "../agent/model.js";
 import { getLlmConfig, type LlmConfig } from "../settings.js";
 
@@ -9,6 +11,8 @@ export interface LlmUsage {
   outputTokens?: number;
   cachedTokens?: number;
   reasoningTokens?: number;
+  /** Only for Ollama: whether the model was asked to think. */
+  think?: boolean;
 }
 
 /** Asks the model for a reply that matches `schema`. Tests replace this with a fake. */
@@ -22,8 +26,8 @@ export type AskLlm = <T extends Record<string, any>>(
 export const askModel: AskLlm = async (schema, system, user, onUsage) => {
   const config = getLlmConfig();
   if (config.provider === "local") return askLocal(config, schema, system, user, onUsage);
-  const { model, name } = createChatModel(config);
-  const { raw, parsed } = await model
+  const { model, name } = await createChatModel(user, config); // hosted from here on
+  const { raw, parsed } = await (model as ChatOpenAI)
     .withStructuredOutput(schema, { name: "reply", method: "jsonSchema", strict: true, includeRaw: true })
     .invoke(
       [
@@ -65,6 +69,9 @@ const askLocal = async <T extends Record<string, any>>(config: LlmConfig, schema
   const jsonSchema = z.toJSONSchema(schema) as Record<string, unknown>;
   const instructions = `${system}\n\nReply with one JSON object and nothing else. It must match this JSON schema:\n${JSON.stringify(jsonSchema)}`;
   const total: LlmUsage = { model: config.model, inputTokens: 0, outputTokens: 0 };
+  if (!config.model) throw new Error("No local model chosen. Pick one in Settings.");
+  const ollama = await isOllama(config.baseUrl!);
+  let think = ollama && needsThinking(user);
   let enforce = true;
   let feedback = "";
   let problem = "";
@@ -74,7 +81,8 @@ const askLocal = async <T extends Record<string, any>>(config: LlmConfig, schema
       // Streamed: slow models would hit the HTTP client's 5 minute limit for a first byte, and LangChain parses
       // whole replies itself, which fails on thoughts and code fences.
       const extra = enforce ? { response_format: { type: "json_schema", json_schema: { name: "reply", schema: jsonSchema, strict: true } } } : undefined;
-      const stream = await createLocalModel(config, extra).stream(
+      const model = ollama ? createOllamaModel(config, think, enforce ? jsonSchema : undefined) : createLocalModel(config, extra);
+      const stream = await model.stream(
         [{ role: "system", content: instructions }, { role: "user", content: user + feedback }],
         { signal: AbortSignal.timeout(LOCAL_TIMEOUT_MS) },
       );
@@ -83,7 +91,12 @@ const askLocal = async <T extends Record<string, any>>(config: LlmConfig, schema
       if (!whole) throw new Error("empty reply");
       reply = whole;
     } catch (error) {
-      const { status } = error as { status?: number };
+      const { status = (error as { status_code?: number }).status_code } = error as { status?: number };
+      if (think && refusesThinking(error)) {
+        think = false;
+        attempt--; // nothing was asked yet
+        continue;
+      }
       if (enforce && (status === 400 || status === 422 || status === 501)) {
         enforce = false; // this server does not know response_format: the prompt alone has to do
         problem = String(error);
@@ -95,7 +108,7 @@ const askLocal = async <T extends Record<string, any>>(config: LlmConfig, schema
     const usage = readUsage(config.model, reply);
     total.inputTokens! += usage.inputTokens ?? 0;
     total.outputTokens! += usage.outputTokens ?? 0;
-    onUsage?.({ ...total });
+    onUsage?.({ ...total, ...(ollama && { think }) });
     try {
       return schema.parse(extractJson(reply.text));
     } catch (error) {

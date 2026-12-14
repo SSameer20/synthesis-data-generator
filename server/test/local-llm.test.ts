@@ -13,13 +13,14 @@ delete process.env.OPENAI_API_KEY;
 const settings = await import("../src/settings.js");
 const { askModel, extractJson } = await import("../src/pipeline/llm.js");
 
-/** A stand-in for Ollama: answers with the queued replies and records the requests. */
+/** A stand-in for LM Studio and similar servers: answers with the queued replies and records the requests. */
 const requests: { body: any; authorization?: string }[] = [];
 const replies: (string | number)[] = [];
 const server = createServer(async (req, res) => {
   let text = "";
   for await (const chunk of req) text += chunk;
   res.setHeader("content-type", "application/json");
+  if (req.url === "/api/version") return void res.writeHead(404).end("{}"); // not Ollama
   if (req.url === "/v1/models") return void res.end(JSON.stringify({ object: "list", data: [{ id: "qwen3:8b" }, { id: "llama3.2:latest" }] }));
   requests.push({ body: JSON.parse(text), authorization: req.headers.authorization });
   const reply = replies.shift()!;
@@ -80,4 +81,55 @@ test("local model: servers without response_format still work; useless replies e
   assert.throws(() => extractJson("plain text"), /no JSON object/);
   settings.saveSettings({ provider: "local", baseUrl: "http://127.0.0.1:1", model: "x" });
   await assert.rejects(askModel(schema, "s", "u"), /did not answer\. Is its server running\?/);
+});
+
+test("thinking: only for complex reasoning, and only judged on what is asked now", async () => {
+  const { needsThinking } = await import("../src/agent/ollama.js");
+  for (const text of [
+    "Optimize a complex SQL query", "Analyze a database failure", "Perform complex root-cause analysis", "Why did the export fail?",
+    "Analyze why the tables failed to load", "Show me why batch 3 failed", "Troubleshoot the deadlock between these jobs", "What are the trade-offs of one table or two?",
+    "Earlier messages:\nuser: list tables\n\nOpen request (later lines answer questions or correct earlier ones):\nwhy is this query so slow",
+  ]) assert.equal(needsThinking(text), true, text);
+  for (const text of [
+    "", "hello", "List database tables", "Retrieve database schema", "Generate simple SQL", "Estimate database storage capacity", "Show 5 users from Austin",
+    "Clinic with 300 patients, 20 doctors and 1,000 appointments", "Generate 500 incidents with a root cause and an error code", "I need a table of failed payments and why they failed",
+    "Earlier messages:\nuser: why did the export fail?\n\nOpen request (later lines answer questions or correct earlier ones):\nthanks",
+    "<request>\nAnalyze a database failure\n</request>", "Tables:\norders: 1/2 loaded\n\nLast tool result: run_queue: 1 batches loaded, 1 failed: connection reset",
+  ]) assert.equal(needsThinking(text), false, text);
+});
+
+test("Ollama: its own API gets think as a boolean for every request; models that cannot think still answer", async () => {
+  const bodies: any[] = [];
+  let canThink = true;
+  const ollama = createServer(async (req, res) => {
+    let text = "";
+    for await (const chunk of req) text += chunk;
+    if (req.url === "/api/version") return void res.end('{"version":"0.40.22"}');
+    if (req.url !== "/api/chat") return void res.writeHead(404).end("{}");
+    const body = JSON.parse(text);
+    bodies.push(body);
+    if (body.think && !canThink) return void res.writeHead(400).end('{"error":"\\"m\\" does not support thinking"}');
+    const line = (data: object) => res.write(`${JSON.stringify({ model: "m", created_at: "2026-01-01T00:00:00Z", ...data })}\n`);
+    if (body.think) line({ message: { role: "assistant", content: "", thinking: "hm {" }, done: false });
+    line({ message: { role: "assistant", content: '{"tool":"retry",' }, done: false });
+    line({ message: { role: "assistant", content: '"reason":"ok"}' }, done: false });
+    line({ message: { role: "assistant", content: "" }, done: true, done_reason: "stop", prompt_eval_count: 7, eval_count: 3 });
+    res.end();
+  });
+  await new Promise<void>((resolve) => ollama.listen(0, "127.0.0.1", resolve));
+  try {
+    settings.saveSettings({ provider: "local", baseUrl: `http://127.0.0.1:${(ollama.address() as AddressInfo).port}`, model: "m" });
+    const usages: any[] = [];
+    const ask = (user: string) => askModel(schema, "s", user, (u) => usages.push(u));
+    assert.deepEqual(await ask("List database tables"), { tool: "retry", reason: "ok" });
+    assert.deepEqual(await ask("Analyze a database failure"), { tool: "retry", reason: "ok" });
+    assert.deepEqual(bodies.map((b) => b.think), [false, true]);
+    assert.equal(bodies[0].format.type, "object");
+    assert.deepEqual(usages, [{ model: "m", inputTokens: 7, outputTokens: 3, think: false }, { model: "m", inputTokens: 7, outputTokens: 3, think: true }]);
+    canThink = false;
+    assert.equal((await ask("Analyze a database failure")).tool, "retry");
+    assert.deepEqual(bodies.slice(2).map((b) => b.think), [true, false]);
+  } finally {
+    ollama.close();
+  }
 });
