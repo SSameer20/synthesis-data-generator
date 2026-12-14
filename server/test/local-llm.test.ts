@@ -94,6 +94,7 @@ test("thinking: only for complex reasoning, and only judged on what is asked now
     "", "hello", "List database tables", "Retrieve database schema", "Generate simple SQL", "Estimate database storage capacity", "Show 5 users from Austin",
     "Clinic with 300 patients, 20 doctors and 1,000 appointments", "Generate 500 incidents with a root cause and an error code", "I need a table of failed payments and why they failed",
     "Earlier messages:\nuser: why did the export fail?\n\nOpen request (later lines answer questions or correct earlier ones):\nthanks",
+    'The request replies to this message from the generator: "You asked why a job failed."\n<request>\nhello\n</request>', 'Conversation to summarize:\n{"messages":[{"text":"why did this job fail?"}]}',
     "<request>\nAnalyze a database failure\n</request>", "Tables:\norders: 1/2 loaded\n\nLast tool result: run_queue: 1 batches loaded, 1 failed: connection reset",
   ]) assert.equal(needsThinking(text), false, text);
 });

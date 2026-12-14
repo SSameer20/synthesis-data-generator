@@ -177,6 +177,13 @@ test("a tagged job goes into the chat as context and keeps its project", async (
   assert.deepEqual((conversation.messages[0] as any).jobs, [{ id: "job-1", name: "Nightly shop load" }]);
   assert.ok(inputs.some((i) => i.includes("Explain how this export went") && i.includes("orders#1")));
   assert.equal((conversation.messages[1] as any).text, "Three orders rows were left out.");
+
+  // Moving to another project in the same chat: the new one is told what came before.
+  const { createProject } = await import("../src/pipeline/storage.js");
+  const other = await createProject("warehouse");
+  await chats.sendMessage({ text: "and here?", project: other, attachments: [] }, conversation, ask);
+  while (chats.isRunning(conversation)) await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.match(inputs.at(-1)!, /Current project: warehouse[\s\S]*about other projects:\n1\. project shop: "" -> Three orders rows were left out\. \[export jobs: Nightly shop load\]/);
 });
 
 test("export report: a PDF with every section; batch figures", async () => {

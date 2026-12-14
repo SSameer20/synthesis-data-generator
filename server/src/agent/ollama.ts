@@ -39,12 +39,14 @@ const SIMPLE = /\b(generate|create|make|add|insert|need|want|give me|list|show|g
 /** Headings before the part to act on. What comes earlier, such as older messages, is background. */
 const HEADINGS = /^(Open request|User's own words|Request|User message)\b[^\n]*:$/gm;
 
+/** The guardrail's yes or no and the memory's summary: the text in them is judged or shortened, not acted on. */
+const ROUTINE = /^<request>$|^Conversation to summarize:/m;
+
 /** Decides from the request text, without a model call. False unless a sentence clearly asks for complex reasoning. */
 export function needsThinking(request: string): boolean {
-  // Text inside <request> is only judged by the guardrail, which is a yes or no.
-  const own = request.replace(/<request>[\s\S]*?<\/request>/g, "");
-  const heading = [...own.matchAll(HEADINGS)].at(-1);
-  const task = heading ? own.slice(heading.index + heading[0].length) : own;
+  const heading = [...request.matchAll(HEADINGS)].at(-1);
+  if (!heading && ROUTINE.test(request)) return false;
+  const task = heading ? request.slice(heading.index + heading[0].length) : request;
   return task
     .toLowerCase()
     .split(/(?<=[.!?;])\s+|\n+/)

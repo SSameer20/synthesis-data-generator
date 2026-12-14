@@ -160,3 +160,13 @@
 - **Ollama's own API instead of `/v1`**: checked on Ollama 0.40.22 that `/v1` ignores `think` and the model thinks anyway. Other local servers stay on `/v1`, which has no such switch.
 - **Rules decide, not a model**: asking a model first would cost the time this saves. Unclear requests get `false`.
 - **Only the current request counts**: older messages, tool results and text the guardrail judges do not turn thinking on.
+
+# Feedback 1: decision log
+
+- **Missing schema diagram:** the model had picked the right action, but the diagram was drawn only for projects with generated data and silently dropped otherwise. Attached SQL is now drawn by code, so it is exact. Not caused by task 16.
+- **Diagram requests do not depend on the model alone:** plain wording such as "give schema design" wins over a wrong intent. Requests made only of such everyday words also skip the model's safety check, which bonsai-2 sometimes failed.
+- **Chat history was passed before**, but in full and shortened only after data was created. It is now compacted after 3 requests, then every 2, after the reply is sent.
+- **History goes to the agent that understands the request.** The safety check sees only the last reply, and the schema designer gets the rewritten request plus the kept schema, to keep prompts short.
+- **Names survive compaction by code, not by the model:** projects, versions, tables, export jobs and files go into a numbered log in order, next to the model's summary. Small models drop or misspell names.
+- **Moving to another project in one chat** (@ tag) used to lose what came before, as memory is per project. The chat now passes it along.
+- **Safety check and summary never think** (Ollama): words such as "why a job failed" in an earlier reply turned it on, which cost up to 3 minutes per message.

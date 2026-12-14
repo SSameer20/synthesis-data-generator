@@ -21,10 +21,11 @@ const SYSTEM = `You are a data architect. Turn the request into a relational sch
 - Rows: the requested count is for the main table unless given per table; choose sensible counts for others. Default 100.`;
 
 /** Creates the dataset schema, or updates `current` when making a new version. */
-export async function research(ask: AskLlm, log: Log, intake: Intake, userWords: string, current?: Dataset): Promise<Dataset> {
+export async function research(ask: AskLlm, log: Log, intake: Intake, userWords: string, current?: Dataset, design = ""): Promise<Dataset> {
   const listed = intake.tables.filter((t) => t.columns.length > 0);
   const request = [
     intake.request,
+    design && `Schema attached or proposed earlier in the chat. Follow it when the request is about it:\n${design}`,
     `User's own words:\n${userWords}`,
     listed.length > 0 && `Required columns:\n${listed.map((t) => `${t.name}: ${t.columns.map((c) => c.name).join(", ")}`).join("\n")}`,
   ].filter(Boolean).join("\n\n");

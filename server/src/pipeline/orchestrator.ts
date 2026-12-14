@@ -1,15 +1,17 @@
 import { Annotation, END, Send, START, StateGraph } from "@langchain/langgraph";
 import { describeRecords, readRecords, type Records } from "./records.js";
-import { compact, readConversation, saveConversation, type Conversation } from "./conversation.js";
-import { cleanMermaid, drawWithModel, schemaDiagram } from "./diagram.js";
+import { compactionDone, compactLater, readConversation, saveConversation, type Conversation } from "./conversation.js";
+import { cleanMermaid, drawWithModel, readErTables, schemaDiagram, tableBlocks } from "./diagram.js";
 import { BATCH_COLUMNS, generateBatch, type Batch, type RunCache } from "./generator.js";
 import { guardrail, redactPii, RejectedError } from "./guardrail.js";
-import { intake, questionText, type Intake, type Question } from "./intake.js";
+import { intake, isPlainDiagramRequest, questionText, type Intake, type Question } from "./intake.js";
 import { askModel, type AskLlm } from "./llm.js";
 import { createLog, withLog, type Log, type LogEntry } from "./log.js";
 import { mergeTable, partName, removeParts } from "./merger.js";
 import { research } from "./research.js";
 import type { Dataset } from "./schema.js";
+import { readSqlTables, type DrawnTable } from "./sql-tables.js";
+import { createEntry } from "./timeline.js";
 import { createVersion, readLatestSchema } from "./storage.js";
 
 const BATCH_ROWS = 1000;
@@ -43,6 +45,8 @@ export interface RunInput {
   runId?: string;
   /** A version the user tagged (@project-v2): records are read from it unless the message names another. */
   version?: string;
+  /** What the same chat did in other projects, whose memory is kept apart. Redacted. */
+  otherProjects?: string;
 }
 
 interface RunEvents {
@@ -92,13 +96,14 @@ interface Context {
   log: Log;
   conversation: Conversation;
   current?: Dataset;
+  otherProjects?: string;
   onStep: (step: Step) => void;
   /** Called once the message passed the guardrail. */
   onAccepted: (prompt: string) => void;
 }
 
 /** guardrail -> intake -> (question: stop) or research -> plan -> generators in parallel, one per batch -> merger */
-function buildGraph({ project, ask, log, conversation, current, onStep, onAccepted }: Context) {
+function buildGraph({ project, ask, log, conversation, current, otherProjects, onStep, onAccepted }: Context) {
   const cache: RunCache = { pools: new Map(), used: new Map(), rows: new Map() };
 
   return new StateGraph(State)
@@ -113,20 +118,20 @@ function buildGraph({ project, ask, log, conversation, current, onStep, onAccept
         durationMs: Date.now() - started,
         redacted: (safe.match(/\[REDACTED_/g) ?? []).length,
       });
-      const prompt = await guardrail(withLog(ask, log, "guardrail"), safe, lastReply);
+      const prompt = isPlainDiagramRequest(safe) ? safe : await guardrail(withLog(ask, log, "guardrail"), safe, lastReply);
       onAccepted(prompt);
       return { prompt };
     })
     .addNode("understand", async ({ prompt }) => {
       onStep("intake");
-      const result = await intake(withLog(ask, log, "intake"), conversation, [...conversation.openRequests, prompt], current);
+      const result = await intake(withLog(ask, log, "intake"), conversation, [...conversation.openRequests, prompt], current, project, otherProjects);
       log("intake", result.questions.length ? "Clarification needed" : result.reply ? "Answered without data" : "Request rewritten", { ...result });
       return { intake: result };
     })
     .addNode("research", async ({ prompt, intake }) => {
       onStep("research");
       const userWords = [...conversation.openRequests, prompt].join("\n");
-      const dataset = await research(withLog(ask, log, "research"), log, intake, userWords, current);
+      const dataset = await research(withLog(ask, log, "research"), log, intake, userWords, current, readSqlTables(userWords).tables.length ? "" : conversation.design);
       const total = dataset.tables.reduce((sum, t) => sum + t.rows, 0);
       if (total > MAX_TOTAL_ROWS) throw new RejectedError(`Request needs ${total.toLocaleString("en")} rows; the limit is ${MAX_TOTAL_ROWS.toLocaleString("en")}.`);
       return { dataset };
@@ -205,13 +210,22 @@ function buildGraph({ project, ask, log, conversation, current, onStep, onAccept
 /**
  * Picks the diagram the user asked for, or the one that suits the content. ER diagrams of real tables are
  * drawn by code, so they are exact; block and data flow diagrams of real tables are drawn by the model from
- * the schema. Proposals and architecture come from intake. A failed drawing never fails the run.
+ * the schema. Tables that only exist in an attached .sql file or an earlier proposal are drawn the same way.
+ * Proposals and architecture come from intake. A failed drawing never fails the run.
  */
-async function drawDiagram(ask: AskLlm, log: Log, { intent, showDiagram, diagramKind, mermaid, request }: Intake, prompt: string, dataset?: Dataset): Promise<string | undefined> {
+async function drawDiagram(ask: AskLlm, log: Log, { intent, showDiagram, diagramKind, mermaid, request, tables }: Intake, prompt: string, dataset: { tables: DrawnTable[] } | undefined, design: string): Promise<string | undefined> {
   const wanted = intent === "show_schema" || (intent === "create" && (showDiagram || diagramKind !== null));
   let diagram: string | null | undefined = null;
+  if (!dataset && diagramKind && diagramKind !== "er") {
+    const proposed = readErTables(cleanMermaid(design, "er") ?? "");
+    if (proposed.length) dataset = { tables: proposed };
+  }
   if (intent === "propose" || intent === "architecture") {
-    diagram = cleanMermaid(mermaid, diagramKind) ?? mermaid;
+    diagram = cleanMermaid(mermaid, diagramKind) ?? (diagramKind === "block" && dataset ? tableBlocks(dataset) : mermaid);
+  } else if (wanted && !dataset) {
+    // Nothing was created yet: an earlier proposal, what the model drew, or at least the tables it found.
+    const found = tables.filter((t) => t.columns.length).map((t) => ({ name: t.name, columns: t.columns.map((c) => ({ name: c.name, type: "column" })) }));
+    diagram = cleanMermaid(design, "er") ?? cleanMermaid(mermaid, diagramKind) ?? (found.length ? schemaDiagram({ tables: found }) : null);
   } else if (wanted && dataset) {
     const kind = diagramKind ?? "er";
     if (kind !== "er") {
@@ -220,7 +234,7 @@ async function drawDiagram(ask: AskLlm, log: Log, { intent, showDiagram, diagram
         return null;
       });
     }
-    diagram ??= schemaDiagram(dataset); // the exact tables are better than nothing
+    diagram ??= kind === "block" ? tableBlocks(dataset) : schemaDiagram(dataset); // the exact tables are better than nothing
   }
   if (!diagram) return undefined;
   log("orchestrator", "Diagram drawn", { tool: "draw_diagram", params: { intent, kind: diagramKind }, diagram });
@@ -240,7 +254,7 @@ export interface RunResult {
  * Returns a reply when the message asks for no data, such as "thanks".
  */
 export async function runPipeline(
-  { project, prompt, files = [], runId = "", version }: RunInput,
+  { project, prompt, files = [], runId = "", version, otherProjects }: RunInput,
   ask: AskLlm = askModel,
   { onStep = () => {}, onLog }: RunEvents = {},
 ): Promise<{ question: string; questions: Question[] } | { reply: string; diagram?: string; records?: Records[] } | { result: RunResult; diagram?: string }> {
@@ -251,11 +265,14 @@ export async function runPipeline(
   let accepted: string | undefined;
 
   try {
+    await compactionDone(project);
     conversation = await readConversation(project);
     const current = await readLatestSchema(project);
+    // Chats from before `design` existed have the attached SQL in their messages.
+    if (!current && !conversation.design) conversation.design = readSqlTables(conversation.messages.map((m) => m.text).join("\n")).sql;
     const graph = buildGraph({
       project, ask, log, conversation, onStep,
-      current,
+      current, otherProjects,
       onAccepted: (safePrompt) => (accepted = safePrompt),
     });
     const state = await graph.invoke({ prompt }, { maxConcurrency: PARALLEL_GENERATORS });
@@ -271,6 +288,22 @@ export async function runPipeline(
       log("orchestrator", "Waiting for user", { questions });
       return { question, questions };
     }
+    const request = [...conversation.openRequests, state.prompt].join("\n");
+    const requests = [...conversation.openRequests, state.prompt];
+    const knownTables = [...(state.dataset ?? current)?.tables ?? [], ...readSqlTables([request, conversation.design].join("\n")).tables, ...readErTables(cleanMermaid(conversation.design, "er") ?? "")].map((t) => t.name);
+    // Tables of a tagged job may belong to another project.
+    knownTables.push(...[...request.matchAll(/^- (\w+): \d+, /gm)].map((m) => m[1]));
+    const remember = (messages: Conversation["messages"], changes: Partial<Conversation>, facts: { messages?: string[]; version?: string; tables?: string[] } = {}) => {
+      const entry = createEntry(conversation!.timeline, { project, messages: requests, outcome: messages.at(-1)!.text, knownTables, ...facts });
+      const updated: Conversation = { ...conversation!, ...changes, messages: [...conversation!.messages, ...messages], timeline: [...conversation!.timeline, entry] };
+      return saveConversation(project, updated).then(() => updated);
+    };
+    const compactMemory = (updated: Conversation) =>
+      compactLater(
+        project, withLog(ask, log, "memory"), updated,
+        (summary) => log("memory", "Conversation compacted", { summary }),
+        (error) => log("memory", "Compaction failed", { error: errorText(error) }),
+      );
     if (state.intake.intent === "query") {
       // Reading rows is code: the model only said which ones. Nothing is generated.
       const query = state.intake.query ?? { tables: [], limit: null, random: false, filters: [], version: null };
@@ -279,27 +312,31 @@ export async function runPipeline(
       const text = describeRecords(project, found, query.random);
       log("orchestrator", text, { tool: "read_records", params: { ...query, version: found.version, rows: found.tables.map((t) => `${t.table}: ${t.rows.length}/${t.matched}`) }, durationMs: Date.now() - started });
       // The request is answered: it no longer stays open for the next message.
-      await saveConversation(project, {
-        ...conversation,
-        openRequests: [],
-        messages: [...conversation.messages, { role: "user", text: [...conversation.openRequests, state.prompt].join("\n").slice(0, MAX_REMEMBERED) }, { role: "assistant", text }],
-      });
+      const updated = await remember([{ role: "user", text: request.slice(0, MAX_REMEMBERED) }, { role: "assistant", text }], { openRequests: [] }, { version: found.version ?? undefined, tables: found.tables.filter((t) => t.rows.length).map((t) => t.table) });
       log("orchestrator", "Run finished", { reply: text });
+      compactMemory(updated);
       return { reply: text, records: found.tables.filter((t) => t.rows.length) };
     }
     if (reply) {
-      const diagram = await drawDiagram(ask, log, state.intake, state.prompt, current);
+      const { intent } = state.intake;
+      const attached = readSqlTables(state.prompt);
+      const earlier = attached.tables.length || current ? attached : readSqlTables([...conversation.openRequests, conversation.design].join("\n"));
+      const diagram = await drawDiagram(ask, log, state.intake, state.prompt, earlier.tables.length ? earlier : current, conversation.design);
+      const proposed = intent === "propose" && diagram?.startsWith("erDiagram") ? diagram : "";
+      const answer = intent === "show_schema" && !diagram ? "There is no schema yet. Describe the tables you need, or attach a .sql file." : reply;
       // Remembered, so "create it" works after a proposed design. An open request stays open.
-      await saveConversation(project, {
-        ...conversation,
-        messages: [
-          ...conversation.messages,
-          { role: "user", text: state.prompt.slice(0, MAX_REMEMBERED) },
-          { role: "assistant", text: diagram && state.intake.intent === "propose" ? `${reply}\n${diagram}` : reply },
+      const updated = await remember(
+        [
+          { role: "user", text: attached.rest.slice(0, MAX_REMEMBERED) },
+          { role: "assistant", text: diagram && intent === "propose" && !proposed ? `${answer}\n${diagram}` : diagram ? `${answer} (diagram shown)` : answer },
         ],
-      });
-      log("orchestrator", "Run finished", { reply });
-      return { reply, diagram };
+        { design: proposed || attached.sql || conversation.design },
+        // An open request stays open and is logged when it is done.
+        { messages: [state.prompt], tables: [...attached.tables, ...readErTables(proposed)].map((t) => t.name) },
+      );
+      log("orchestrator", "Run finished", { reply: answer });
+      compactMemory(updated);
+      return { reply: answer, diagram };
     }
 
     const result: RunResult = {
@@ -313,28 +350,14 @@ export async function runPipeline(
       errors: [...state.results.flatMap((r) => (r.error ? [r.error] : [])), ...state.merged.flatMap((m) => m.errors)],
     };
     const summary = `Created ${result.version}: ${result.tables.map((t) => `${t.name} ${t.writtenRows} rows`).join(", ")}`;
-    const updated: Conversation = {
-      ...conversation,
-      messages: [
-        ...conversation.messages,
-        { role: "user", text: [...conversation.openRequests, state.prompt].join("\n").slice(0, MAX_REMEMBERED) },
-        { role: "assistant", text: summary },
-      ],
-      openRequests: [],
-      questionsAsked: 0,
-    };
-    await saveConversation(project, updated);
-    try {
-      const compacted = await compact(withLog(ask, log, "memory"), updated);
-      if (compacted !== updated) {
-        await saveConversation(project, compacted);
-        log("memory", "Conversation compacted", { summary: compacted.summary });
-      }
-    } catch (error) {
-      log("memory", "Compaction failed", { error: errorText(error) }); // the data is fine; try again next run
-    }
-    const diagram = await drawDiagram(ask, log, state.intake, state.prompt, state.dataset);
+    const updated = await remember(
+      [{ role: "user", text: readSqlTables(request).rest.slice(0, MAX_REMEMBERED) }, { role: "assistant", text: summary }],
+      { openRequests: [], questionsAsked: 0, design: "" }, // the tables are in schema.json now
+      { version: result.version, tables: result.tables.map((t) => t.name) },
+    );
+    const diagram = await drawDiagram(ask, log, state.intake, state.prompt, state.dataset, "");
     log("orchestrator", "Run finished", { ...result });
+    compactMemory(updated);
     return { result, diagram };
   } catch (error) {
     log("orchestrator", error instanceof RejectedError ? "Run rejected" : "Run failed", { error: errorText(error) });

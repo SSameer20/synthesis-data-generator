@@ -16,4 +16,6 @@ The schema defines a multi-tenant project management system with tenants, users,
 3 steps, 3,460 tokens, 33.4 s
 ```
 
+- other tasks it fine working
+
 - Are we passing chat history to every request ? to main context I feel not if not please keep a compact versio of chat after evvery 2-3 requests so we use the direct compact summary as context to new request that works as a chat history.

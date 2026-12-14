@@ -11,6 +11,7 @@ import { answerCapacity, asksCapacity } from "./capacity/agent.js";
 import { describeExport, getExport } from "./etl/exports.js";
 import { createLog, type LogEntry } from "./pipeline/log.js";
 import { createProject, DATA_DIR, projectExists } from "./pipeline/storage.js";
+import { shortText } from "./pipeline/timeline.js";
 
 /** One LLM or tool call, shown as activity under a reply. Full details are in the project's logs.jsonl. */
 export interface Activity {
@@ -122,6 +123,20 @@ export function renameConversation(conversation: Conversation, title: string) {
   save();
 }
 
+const MAX_OTHER_REQUESTS = 10;
+
+/** What this chat did in other projects, oldest first. Each project has its own memory, which knows nothing of the others. */
+function describeOtherProjects(conversation: Conversation, project: string): string {
+  const lines = conversation.messages.flatMap((m, i) => {
+    const answer = conversation.messages[i + 1];
+    if (m.role !== "user" || answer?.role !== "assistant" || answer.project === project) return [];
+    const outcome = answer.result ? `created ${answer.result.version} with ${answer.result.tables.map((t) => `${t.name} (${t.writtenRows} rows)`).join(", ")}` : shortText(answer.text ?? "");
+    const tags = [m.jobs?.length && `export jobs: ${m.jobs.map((j) => j.name).join(", ")}`, m.attachments?.length && `files: ${m.attachments.map((f) => f.name).join(", ")}`].filter(Boolean).join("; ");
+    return [`project ${answer.project}${m.version ? ` ${m.version}` : ""}: "${shortText(m.text)}" -> ${outcome}${tags && ` [${tags}]`}`];
+  });
+  return lines.slice(-MAX_OTHER_REQUESTS).map((line, i) => `${i + 1}. ${line}`).join("\n");
+}
+
 /** Removes a chat. Its project and data stay. */
 export function deleteConversation(conversation: Conversation) {
   if (isRunning(conversation)) throw new BusyError("This chat is still working. Delete it when it finishes.");
@@ -189,7 +204,7 @@ export async function sendMessage(input: MessageInput, existing?: Conversation, 
     ...(input.project && input.version ? [`Tagged version ${input.version} of project ${input.project}: questions and records refer to this version.`] : []),
     ...attachments.map((a) => `Attached file "${a.name}":\n${a.text}`),
   ].join("\n\n");
-  void run(conversation, reply, prompt, files, ask, input.project ? input.version : undefined);
+  void run(conversation, reply, prompt, files, ask, input.project ? input.version : undefined, describeOtherProjects(conversation, project));
   return conversation;
 }
 
@@ -199,10 +214,10 @@ export class BusyError extends Error {
   }
 }
 
-async function run(conversation: Conversation, reply: AssistantMessage, prompt: string, files: { name: string; size: number }[], ask: AskLlm, version?: string) {
+async function run(conversation: Conversation, reply: AssistantMessage, prompt: string, files: { name: string; size: number }[], ask: AskLlm, version?: string, otherProjects?: string) {
   let outcome: Partial<AssistantMessage>;
   try {
-    const result = await runPipeline({ project: reply.project, prompt, files, runId: reply.id, version }, ask, {
+    const result = await runPipeline({ project: reply.project, prompt, files, runId: reply.id, version, otherProjects }, ask, {
       onStep: (step) => (reply.step = step),
       onLog: (entry) => {
         addActivity(reply.activity, entry);
