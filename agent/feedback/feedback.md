@@ -170,3 +170,9 @@
 - **Names survive compaction by code, not by the model:** projects, versions, tables, export jobs and files go into a numbered log in order, next to the model's summary. Small models drop or misspell names.
 - **Moving to another project in one chat** (@ tag) used to lose what came before, as memory is per project. The chat now passes it along.
 - **Safety check and summary never think** (Ollama): words such as "why a job failed" in an earlier reply turned it on, which cost up to 3 minutes per message.
+
+# Feedback 2: decision log
+
+- **Scrollbars:** project, version and export pages scrolled inside their centred column, which put the bar mid-page. The whole content area scrolls now, with no visible bar; the same for lists and other pages. Wide tables keep theirs, as it is the only sign of more columns.
+- **Start cards** follow `assets/card-design.png`. Colors are deeper than in the reference, so white text stays readable (contrast at least 4.5:1). The sample sheets are illustrations; the numbers on the badges come from each card's first template.
+- **Start page text:** "Generate realistic test data". The purple background glow is gone, so the cards carry the color.

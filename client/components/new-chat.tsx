@@ -7,7 +7,7 @@ import { getSettings, sendMessage } from "@/lib/api";
 import { DOMAINS } from "@/lib/domains";
 import { useShell } from "./app-shell";
 import { Composer, type ComposerHandle } from "./composer";
-import { Icon, Logo } from "./icons";
+import { Icon } from "./icons";
 
 export function NewChat() {
   const router = useRouter();
@@ -23,27 +23,32 @@ export function NewChat() {
     <section className="chat new">
       <div className="chat-scroll">
         <div className="hero">
-          <Logo />
-          <h1>What <em>data</em> do you need today?</h1>
-          <p>Pick a starting point or describe the tables and roughly how many rows. Type @ to work on a project or ask about an export job.</p>
+          <h1>Generate realistic test data</h1>
+          <p>Describe your tables and row counts, or start from a template. Type @ to reference a project or an export job.</p>
           {!ready && (
             <p className="setup-notice" role="status">
               No AI model is set up yet. <Link href="/settings">Add a key or a local model</Link> to start.
             </p>
           )}
           <div className="domain-cards">
-            {Object.entries(DOMAINS).map(([id, { name, icon, description, starters }]) => (
+            {Object.entries(DOMAINS).map(([id, { name, title, description, preview, starters: [first, ...others] }]) => (
               <section key={id} className={`domain-card domain-${id}`} aria-labelledby={`domain-${id}`}>
-                <span className="domain-icon"><Icon name={icon} /></span>
-                <h2 id={`domain-${id}`}>{name}</h2>
+                <p className="domain-label">{name}</p>
+                <h2 id={`domain-${id}`}>{title}</h2>
                 <p>{description}</p>
-                <ul>
-                  {starters.map((s) => (
-                    <li key={s.label}>
-                      <button title={s.prompt} onClick={() => composer.current?.setText(s.prompt)}><span>{s.label}</span><Icon name="arrow" /></button>
-                    </li>
+                <div className="sheet" aria-hidden="true">
+                  <span className="sheet-badge">{preview.badge}</span>
+                  <span className="sheet-file"><Icon name="table" />{preview.file}</span>
+                  {preview.rows.map((row) => (
+                    <span key={row.value} className="sheet-row"><span>{row.value}</span><span className={row.tone}>{row.status}</span></span>
                   ))}
-                </ul>
+                </div>
+                <button className="domain-start" title={first.prompt} onClick={() => composer.current?.setText(first.prompt)}>{first.label}<Icon name="send" /></button>
+                <div className="domain-more">
+                  {others.map((s) => (
+                    <button key={s.label} title={s.prompt} onClick={() => composer.current?.setText(s.prompt)}>{s.label}</button>
+                  ))}
+                </div>
               </section>
             ))}
           </div>
