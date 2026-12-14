@@ -162,7 +162,7 @@ function wideLlm(failFor = "nothing") {
     if (!user.startsWith("Table ")) return base.ask(schema, system, user, onUsage);
     stats.calls++;
     stats.peak = Math.max(stats.peak, ++active);
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await new Promise((resolve) => setTimeout(resolve, 100)); // long enough for both calls to overlap on a busy machine
     active--;
     if (user.includes(`\n${failFor}:`)) throw new Error("model down");
     return schema.parse({ rows: Array.from({ length: 50 }, (_, i) => ({ note_a: `a, "${i}"\nline`, note_b: `b${i}` })) });

@@ -1,6 +1,7 @@
-import type { AIMessage } from "@langchain/core/messages";
-import type * as z from "zod";
-import { createChatModel } from "../agent/model.js";
+import type { AIMessage, AIMessageChunk } from "@langchain/core/messages";
+import * as z from "zod";
+import { createChatModel, createLocalModel, LOCAL_TIMEOUT_MS } from "../agent/model.js";
+import { getLlmConfig, type LlmConfig } from "../settings.js";
 
 export interface LlmUsage {
   model: string;
@@ -19,7 +20,9 @@ export type AskLlm = <T extends Record<string, any>>(
 ) => Promise<T>;
 
 export const askModel: AskLlm = async (schema, system, user, onUsage) => {
-  const { model, name } = createChatModel();
+  const config = getLlmConfig();
+  if (config.provider === "local") return askLocal(config, schema, system, user, onUsage);
+  const { model, name } = createChatModel(config);
   const { raw, parsed } = await model
     .withStructuredOutput(schema, { name: "reply", method: "jsonSchema", strict: true, includeRaw: true })
     .invoke(
@@ -29,13 +32,76 @@ export const askModel: AskLlm = async (schema, system, user, onUsage) => {
       ],
       { signal: AbortSignal.timeout(600_000) },
     );
-  const usage = (raw as AIMessage).usage_metadata;
-  onUsage?.({
-    model: name,
+  onUsage?.(readUsage(name, raw as AIMessage));
+  return schema.parse(parsed);
+};
+
+function readUsage(model: string, { usage_metadata: usage }: Pick<AIMessage, "usage_metadata">): LlmUsage {
+  return {
+    model,
     inputTokens: usage?.input_tokens,
     outputTokens: usage?.output_tokens,
     cachedTokens: usage?.input_token_details?.cache_read,
     reasoningTokens: usage?.output_token_details?.reasoning,
-  });
-  return schema.parse(parsed);
+  };
+}
+
+const LOCAL_ATTEMPTS = 3;
+
+/** The JSON object in a reply that may have thoughts, a code fence or a sentence around it. */
+export function extractJson(text: string): unknown {
+  const clean = text.replace(/<think>[\s\S]*?<\/think>/g, "");
+  const start = clean.indexOf("{");
+  const end = clean.lastIndexOf("}");
+  if (start < 0 || end < start) throw new Error("The reply has no JSON object.");
+  return JSON.parse(clean.slice(start, end + 1));
+}
+
+/**
+ * Local models are less exact than hosted ones, and their servers differ: the schema is part of the prompt (Ollama
+ * enforces its shape but does not show it to the model), the reply is checked here, and mistakes are sent back.
+ */
+const askLocal = async <T extends Record<string, any>>(config: LlmConfig, schema: z.ZodType<T>, system: string, user: string, onUsage?: (usage: LlmUsage) => void): Promise<T> => {
+  const jsonSchema = z.toJSONSchema(schema) as Record<string, unknown>;
+  const instructions = `${system}\n\nReply with one JSON object and nothing else. It must match this JSON schema:\n${JSON.stringify(jsonSchema)}`;
+  const total: LlmUsage = { model: config.model, inputTokens: 0, outputTokens: 0 };
+  let enforce = true;
+  let feedback = "";
+  let problem = "";
+  for (let attempt = 1; attempt <= LOCAL_ATTEMPTS; attempt++) {
+    let reply: AIMessageChunk;
+    try {
+      // Streamed: slow models would hit the HTTP client's 5 minute limit for a first byte, and LangChain parses
+      // whole replies itself, which fails on thoughts and code fences.
+      const extra = enforce ? { response_format: { type: "json_schema", json_schema: { name: "reply", schema: jsonSchema, strict: true } } } : undefined;
+      const stream = await createLocalModel(config, extra).stream(
+        [{ role: "system", content: instructions }, { role: "user", content: user + feedback }],
+        { signal: AbortSignal.timeout(LOCAL_TIMEOUT_MS) },
+      );
+      let whole: AIMessageChunk | undefined;
+      for await (const chunk of stream) whole = whole ? whole.concat(chunk as AIMessageChunk) : (chunk as AIMessageChunk);
+      if (!whole) throw new Error("empty reply");
+      reply = whole;
+    } catch (error) {
+      const { status } = error as { status?: number };
+      if (enforce && (status === 400 || status === 422 || status === 501)) {
+        enforce = false; // this server does not know response_format: the prompt alone has to do
+        problem = String(error);
+        continue;
+      }
+      if (status === undefined) throw new Error(`The local model at ${config.baseUrl} did not answer. Is its server running? (${error instanceof Error ? error.message : String(error)})`);
+      throw error;
+    }
+    const usage = readUsage(config.model, reply);
+    total.inputTokens! += usage.inputTokens ?? 0;
+    total.outputTokens! += usage.outputTokens ?? 0;
+    onUsage?.({ ...total });
+    try {
+      return schema.parse(extractJson(reply.text));
+    } catch (error) {
+      problem = error instanceof z.ZodError ? z.prettifyError(error) : String(error);
+      feedback = `\n\nYour previous reply was not valid:\n${problem.slice(0, 1000)}\nReply again with the corrected JSON object only.`;
+    }
+  }
+  throw new Error(`The local model ${config.model} did not give a usable reply after ${LOCAL_ATTEMPTS} tries. A larger model or context length may help. ${problem.slice(0, 300)}`);
 };

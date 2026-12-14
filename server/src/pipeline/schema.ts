@@ -124,7 +124,8 @@ export function findSchemaProblems(dataset: Dataset): string[] {
         if (problem) add(problem);
         else {
           // Also catches patterns that no real value can match, such as double-escaped ones.
-          const samples = Array.from({ length: 10 }, (_, i) => renderTemplate(c.template!, i, new Map()));
+          // The last row too: {seq} has more than 6 digits from row 1,000,000 on.
+          const samples = [...Array(10).keys(), table.rows - 1].map((i) => renderTemplate(c.template!, i, new Map()));
           const bad = samples.find((value) => checkCell(c, value));
           if (bad !== undefined) add(`template value "${bad}" ${checkCell(c, bad)}. Fix the template or the pattern (check regex escaping).`);
         }

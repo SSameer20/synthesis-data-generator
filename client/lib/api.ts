@@ -134,12 +134,17 @@ export interface MessageInput {
   attachments: Attachment[];
 }
 
-export type Provider = "openai" | "gemini";
+export type Provider = "openai" | "gemini" | "local";
 
 export interface Settings {
   provider: Provider;
-  providers: Record<Provider, { model: string; savedKey: string | null; hasServerKey: boolean }>;
+  /** False when the provider in use has no key or model yet, so messages would fail. */
+  ready: boolean;
+  providers: Record<Provider, { model: string; savedKey: string | null; hasServerKey: boolean }> & { local: { baseUrl: string } };
 }
+
+/** `apiKey`: a new key, null to remove the saved one, or left out to keep it. */
+export type SettingsInput = { provider: "openai" | "gemini"; apiKey?: string | null } | { provider: "local"; apiKey?: string | null; baseUrl: string; model: string };
 
 export const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -197,7 +202,10 @@ export const uploadAttachment = (file: File) =>
 
 export const getSettings = () => request<Settings>("/api/settings");
 
-export const saveSettings = (provider: Provider, apiKey?: string | null) => sendJson<Settings>("PUT", "/api/settings", { provider, apiKey });
+export const saveSettings = (input: SettingsInput) => sendJson<Settings>("PUT", "/api/settings", input);
+
+/** Models installed on a local server. */
+export const getLocalModels = (baseUrl: string, apiKey?: string) => sendJson<string[]>("POST", "/api/settings/local-models", { baseUrl, apiKey });
 
 export async function getLogs(path: string, signal: AbortSignal): Promise<LogEntry[]> {
   const res = await fetch(rawFileUrl(path), { signal, cache: "no-store" });
@@ -377,6 +385,32 @@ export const getProject = (name: string) => request<ProjectDetail>(`/api/project
 
 export const getVersionSummary = (name: string, version: string) =>
   request<VersionSummary>(`/api/projects/${encodeURIComponent(name)}/versions/${encodeURIComponent(version)}`);
+
+export type Domain = "healthcare" | "finance" | "ecommerce" | "saas" | "general";
+
+export interface Breakdown {
+  label: string;
+  table: string;
+  column: string;
+  items: { value: string; count: number }[];
+  total: number;
+}
+
+/** What a version is about and its key figures, worked out from its files. */
+export interface Insights {
+  domain: Domain;
+  rows: number;
+  tables: number;
+  relationships: number;
+  bytes: number;
+  /** Share of cells with a value, 0 to 1. */
+  completeness: number;
+  figures: { label: string; value: number; source: string; table: string; decimals: number }[];
+  breakdowns: Breakdown[];
+}
+
+export const getInsights = (name: string, version: string, signal: AbortSignal) =>
+  request<Insights>(`/api/projects/${encodeURIComponent(name)}/versions/${encodeURIComponent(version)}/insights`, { signal });
 
 /** The project page, or one of its versions. */
 export const projectPage = (name: string, version?: string) => `/project/${encodeURIComponent(name)}${version ? `/data/${version}` : ""}`;

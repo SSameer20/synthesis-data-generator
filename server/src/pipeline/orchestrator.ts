@@ -2,7 +2,7 @@ import { Annotation, END, Send, START, StateGraph } from "@langchain/langgraph";
 import { describeRecords, readRecords, type Records } from "./records.js";
 import { compact, readConversation, saveConversation, type Conversation } from "./conversation.js";
 import { cleanMermaid, drawWithModel, schemaDiagram } from "./diagram.js";
-import { generateBatch, type Batch, type RunCache } from "./generator.js";
+import { BATCH_COLUMNS, generateBatch, type Batch, type RunCache } from "./generator.js";
 import { guardrail, redactPii, RejectedError } from "./guardrail.js";
 import { intake, questionText, type Intake, type Question } from "./intake.js";
 import { askModel, type AskLlm } from "./llm.js";
@@ -13,9 +13,10 @@ import type { Dataset } from "./schema.js";
 import { createVersion, readLatestSchema } from "./storage.js";
 
 const BATCH_ROWS = 1000;
-/** Wider tables are split, so one LLM reply never has to hold hundreds of columns. */
-const BATCH_COLUMNS = 50;
-const MAX_TOTAL_ROWS = 100_000;
+/** Large tables use larger batches: a part per 1000 rows would mean thousands of graph steps, files and log lines. */
+const MAX_BATCH_ROWS = 20_000;
+const BATCHES_PER_TABLE = 50;
+const MAX_TOTAL_ROWS = Number(process.env.MAX_ROWS) || 5_000_000;
 const PARALLEL_GENERATORS = 10;
 /** Characters kept of a finished request. Attached files are long, and their columns are in schema.json by then. */
 const MAX_REMEMBERED = 3000;
@@ -66,14 +67,15 @@ const errorText = (error: unknown) => (error instanceof Error ? error.message : 
 export function planBatches(dataset: Dataset, project: string, version: string): Batch[] {
   const batches: Batch[] = [];
   for (const table of dataset.tables) {
-    for (let start = 0; start < table.rows; start += BATCH_ROWS) {
+    const size = Math.min(MAX_BATCH_ROWS, Math.max(BATCH_ROWS, Math.ceil(table.rows / BATCHES_PER_TABLE / BATCH_ROWS) * BATCH_ROWS));
+    for (let start = 0; start < table.rows; start += size) {
       for (let columnStart = 0; columnStart < table.columns.length; columnStart += BATCH_COLUMNS) {
         batches.push({
           project,
           version,
           table: table.name,
           start,
-          count: Math.min(BATCH_ROWS, table.rows - start),
+          count: Math.min(size, table.rows - start),
           columnStart,
           columns: table.columns.slice(columnStart, columnStart + BATCH_COLUMNS).map((c) => c.name),
         });
@@ -126,7 +128,7 @@ function buildGraph({ project, ask, log, conversation, current, onStep, onAccept
       const userWords = [...conversation.openRequests, prompt].join("\n");
       const dataset = await research(withLog(ask, log, "research"), log, intake, userWords, current);
       const total = dataset.tables.reduce((sum, t) => sum + t.rows, 0);
-      if (total > MAX_TOTAL_ROWS) throw new RejectedError(`Request needs ${total} rows; the limit is ${MAX_TOTAL_ROWS}.`);
+      if (total > MAX_TOTAL_ROWS) throw new RejectedError(`Request needs ${total.toLocaleString("en")} rows; the limit is ${MAX_TOTAL_ROWS.toLocaleString("en")}.`);
       return { dataset };
     })
     .addNode("plan", async ({ dataset }) => {

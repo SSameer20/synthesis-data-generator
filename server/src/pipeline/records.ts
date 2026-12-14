@@ -1,8 +1,8 @@
 import { existsSync } from "node:fs";
-import { readdir, readFile } from "node:fs/promises";
+import { readdir } from "node:fs/promises";
 import path from "node:path";
 import * as z from "zod";
-import { parseCsv } from "./files.js";
+import { findRows, getCsvIndex, readRows, readRowsAt } from "./csv.js";
 import { projectDir, versionDir } from "./storage.js";
 
 /** Rows shown per table at most; more are better viewed in the data folder. */
@@ -80,17 +80,23 @@ export async function readRecords(project: string, query: RecordQuery, random: (
   const limit = Math.min(query.limit ?? 5, MAX_RECORDS);
   const tables: Records[] = [];
   for (const name of [...new Set(wanted.map(byName).filter((t): t is string => !!t))]) {
-    const [columns = [], ...rows] = parseCsv(await readFile(path.join(versionDir(project, version), `${name}.csv`), "utf8"));
+    const index = await getCsvIndex(path.join(versionDir(project, version), `${name}.csv`));
+    const { columns } = index;
     // A filter on a column this table lacks does not apply to it.
     const filters = query.filters.map((f) => ({ ...f, index: columns.findIndex((c) => c.toLowerCase() === f.column.toLowerCase()) })).filter((f) => f.index >= 0);
-    const hits = rows.filter((r) => filters.every((f) => matches(f.op, r[f.index] ?? "", f.value)));
-    const chosen = query.random ? sample(hits.length, limit, random).map((i) => hits[i]) : hits.slice(0, limit);
+    // Only filters need a pass over the file; otherwise the index gives the count and the rows directly.
+    const hits = filters.length ? await findRows(index, (r) => filters.every((f) => matches(f.op, r[f.index] ?? "", f.value))) : null;
+    const matched = hits?.length ?? index.rows;
+    const picked = query.random ? sample(matched, limit, random) : null;
+    const chosen = hits
+      ? await readRowsAt(index, picked ? picked.map((i) => hits[i]) : hits.subarray(0, limit))
+      : picked ? await readRowsAt(index, picked) : await readRows(index, 0, limit);
     tables.push({
       table: name,
       columns,
       rows: chosen.map((r) => columns.map((_, i) => ((r[i] ?? "").length > MAX_CELL ? `${r[i].slice(0, MAX_CELL)}…` : r[i] ?? ""))),
-      matched: hits.length,
-      total: rows.length,
+      matched,
+      total: index.rows,
     });
   }
   return { version, tables, unknown, available: files };

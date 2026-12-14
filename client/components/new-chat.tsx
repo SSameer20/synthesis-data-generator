@@ -1,23 +1,23 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useRef } from "react";
-import { sendMessage } from "@/lib/api";
+import { useEffect, useRef, useState } from "react";
+import { getSettings, sendMessage } from "@/lib/api";
+import { DOMAINS } from "@/lib/domains";
 import { useShell } from "./app-shell";
 import { Composer, type ComposerHandle } from "./composer";
 import { Icon, Logo } from "./icons";
-
-const EXAMPLES = [
-  { title: "Online shop", text: "Customers, products, orders and reviews.", prompt: "Online shop with 1000 customers, 100 products, orders, order items and product reviews" },
-  { title: "SaaS billing", text: "Users, plans, subscriptions and payments.", prompt: "SaaS app with 500 users, 4 plans, their subscriptions and payments" },
-  { title: "Clinic visits", text: "Patients, doctors and their appointments.", prompt: "Clinic with 300 patients, 20 doctors and their appointments" },
-  { title: "Your own schema", text: "Add a sql, json, csv, xlsx, txt or pdf file." },
-];
 
 export function NewChat() {
   const router = useRouter();
   const { refresh } = useShell();
   const composer = useRef<ComposerHandle>(null);
+  const [ready, setReady] = useState(true);
+
+  useEffect(() => {
+    getSettings().then((s) => setReady(s.ready), () => {}); // the sidebar already says when the server is down
+  }, []);
 
   return (
     <section className="chat new">
@@ -25,16 +25,31 @@ export function NewChat() {
         <div className="hero">
           <Logo />
           <h1>What <em>data</em> do you need today?</h1>
-          <p>Describe the tables and roughly how many rows. Type @ to work on a project or ask about an export job.</p>
-          <div className="cards">
-            {EXAMPLES.map(({ title, text, prompt }) => (
-              <button key={title} onClick={() => (prompt ? composer.current?.setText(prompt) : composer.current?.pickFiles())}>
-                <strong>{title}</strong>
-                <span className="card-arrow"><Icon name={prompt ? "arrow" : "plus"} /></span>
-                <span className="card-text">{text}</span>
-              </button>
+          <p>Pick a starting point or describe the tables and roughly how many rows. Type @ to work on a project or ask about an export job.</p>
+          {!ready && (
+            <p className="setup-notice" role="status">
+              No AI model is set up yet. <Link href="/settings">Add a key or a local model</Link> to start.
+            </p>
+          )}
+          <div className="domain-cards">
+            {Object.entries(DOMAINS).map(([id, { name, icon, description, starters }]) => (
+              <section key={id} className={`domain-card domain-${id}`} aria-labelledby={`domain-${id}`}>
+                <span className="domain-icon"><Icon name={icon} /></span>
+                <h2 id={`domain-${id}`}>{name}</h2>
+                <p>{description}</p>
+                <ul>
+                  {starters.map((s) => (
+                    <li key={s.label}>
+                      <button title={s.prompt} onClick={() => composer.current?.setText(s.prompt)}><span>{s.label}</span><Icon name="arrow" /></button>
+                    </li>
+                  ))}
+                </ul>
+              </section>
             ))}
           </div>
+          <button className="own-schema" onClick={() => composer.current?.pickFiles()}>
+            <Icon name="file" /><span><strong>Use your own schema</strong> <span className="muted">sql, json, csv, xlsx, txt or pdf</span></span><Icon name="plus" />
+          </button>
         </div>
       </div>
       <Composer

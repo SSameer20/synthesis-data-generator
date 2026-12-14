@@ -8,10 +8,13 @@ import { formatTime } from "@/lib/format";
 import { useShell } from "./app-shell";
 import { Icon } from "./icons";
 import { BackLink } from "./back-link";
+import { InsightCards } from "./insight-cards";
 import { DownloadMenu } from "./download-menu";
 import { MenuButton } from "./menu-button";
 
 const EXPORT_STATUS = { running: "violet", done: "green", partial: "amber", failed: "red" } as const;
+
+const EXPORT_LABEL = { running: "Running", done: "Done", partial: "With issues", failed: "Failed" } as const;
 
 const count = (n: number) => n.toLocaleString("en");
 
@@ -32,6 +35,16 @@ function useLoad<T>(fetcher: () => Promise<T>) {
     void load();
   }, [load, renames]);
   return { data, error };
+}
+
+function PageSkeleton() {
+  return (
+    <div aria-busy="true">
+      <span className="sr-only" role="status">Loading</span>
+      <div className="skeleton title-skeleton" />
+      <div className="table-cards">{[0, 1, 2].map((i) => <div key={i} className="skeleton card-skeleton" />)}</div>
+    </div>
+  );
 }
 
 function TableCards({ project, version, tables }: { project: string; version: string; tables: TableSummary[] }) {
@@ -69,7 +82,7 @@ export function ProjectView({ name }: { name: string }) {
   const { data: project, error } = useLoad<ProjectDetail>(fetcher);
   const dataSection = useRef<HTMLElement>(null);
 
-  if (!project) return <section className="page project">{error ? <p className="notice error">{error}</p> : <p className="muted">Loading…</p>}</section>;
+  if (!project) return <section className="page project">{error ? <p className="notice error">{error}</p> : <PageSkeleton />}</section>;
 
   const latest = project.versions[0];
 
@@ -101,6 +114,7 @@ export function ProjectView({ name }: { name: string }) {
 
       {latest ? (
         <>
+          <InsightCards project={project.name} version={latest.version} />
           <h2 className="section-title">Tables <span className="muted">in {latest.version}</span></h2>
           <TableCards project={project.name} version={latest.version} tables={project.tables} />
         </>
@@ -109,7 +123,7 @@ export function ProjectView({ name }: { name: string }) {
       )}
 
       <section ref={dataSection} id="data" className="project-section">
-        <h2 className="section-title">Data <span className="muted">{project.versions.length} versions</span></h2>
+        <h2 className="section-title">Data <span className="muted">{project.versions.length} {project.versions.length === 1 ? "version" : "versions"}</span></h2>
         <ul className="version-list">
           {project.versions.map((v) => (
             <li key={v.version}>
@@ -135,7 +149,7 @@ export function ProjectView({ name }: { name: string }) {
                 <Link href={`/exports/${e.id}`} className="version-row">
                   <Icon name="jobs" />
                   <strong>{e.name}</strong>
-                  <span className={`badge ${EXPORT_STATUS[e.status]}`}>{e.status}</span>
+                  <span className={`badge ${EXPORT_STATUS[e.status]}`}>{EXPORT_LABEL[e.status]}</span>
                   <span className="muted version-time">{formatTime(e.startedAt)}</span>
                 </Link>
               </li>
@@ -159,9 +173,6 @@ export function VersionView({ name, version }: { name: string; version: string }
       <BackLink href={projectPage(name)} label={name} />
       <header className="project-head">
         <div>
-          <p className="crumbs">
-            <Link href={projectPage(name)}>{name}</Link> / <Link href={`${projectPage(name)}#data`}>Data</Link> / {version}
-          </p>
           <h1>{name} <span className="muted">/ {version}</span></h1>
           {data && <p className="muted">{data.tables.length} tables · {count(data.rows)} rows · created {formatTime(data.createdAt)}</p>}
         </div>
@@ -178,7 +189,9 @@ export function VersionView({ name, version }: { name: string; version: string }
         </div>
       </header>
       {error && <p className="notice error">{error}</p>}
-      {!data && !error && <p className="muted">Loading…</p>}
+      {!data && !error && <PageSkeleton />}
+      {data && <InsightCards project={name} version={version} />}
+      {data && <h2 className="section-title">Tables</h2>}
       {data && <TableCards project={name} version={version} tables={data.tables} />}
       {data && (
         <p className="muted version-foot">

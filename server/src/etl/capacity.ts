@@ -1,4 +1,5 @@
 import { assess, estimateRows, providerById, type CapacityCheck } from "../capacity/index.js";
+import { sampleRows } from "../pipeline/csv.js";
 import type { Db } from "./database.js";
 import type { Source } from "./source.js";
 import type { SchemaPlan } from "./sql-agent.js";
@@ -7,9 +8,12 @@ export type { CapacityCheck } from "../capacity/index.js";
 export { formatBytes } from "../capacity/index.js";
 export { parseDf } from "../capacity/providers/postgres.js";
 
-/** Incoming rows of a version, estimated with the target product's storage model. */
+/** Incoming rows of a version, estimated with the target product's storage model from a sample. */
 export function estimateStorage(dialect: Db["dialect"], source: Source) {
-  return estimateRows(providerById(dialect), source.dataset.tables.map((table) => ({ table, rows: source.tables.get(table.name)?.rows ?? [] })));
+  return estimateRows(providerById(dialect), source.dataset.tables.map((table) => {
+    const rows = source.tables.get(table.name)?.rows ?? [];
+    return { table, rows: sampleRows(rows), count: rows.length };
+  }));
 }
 
 /**

@@ -11,14 +11,15 @@ message -> guardrail -> intake -> (question or reply to user) or research -> pla
 | guardrail | `guardrail.ts` | Redacts PII (email, card, IP, SSN, phone), then LLM blocks prompt injection |
 | intake | `intake.ts` | One LLM call: rewrites the request (typos, vague words), lists columns the user gave, asks a question if it cannot proceed, or just replies ("thanks") |
 | research | `research.ts`, `schema.ts` | LLM writes tables, keys, constraints, string templates, row counts; code validates and sends problems back |
-| plan | `orchestrator.ts` | Creates the version folder, splits tables into batches of 1000 rows and 50 columns. Ranges never overlap; the first batch of every table goes first |
+| plan | `orchestrator.ts` | Creates the version folder, splits tables into batches of 1000 rows and 50 columns (up to 20,000 rows in large tables, so there are never thousands of batches). Ranges never overlap; the first batch of every table goes first |
 | generator | `generator.ts` | Reads the version schema, fills its rows and columns in code, saves them as a part in `vN/.parts/`. One LLM call per table (per 50 columns) that has free text |
 | merger | `merger.ts` | Checks the parts and joins them into one CSV per table, in row and column order. Rows missing any column are left out and reported. Deletes the parts |
 
 - Tokens do not grow with rows: code fills keys, numbers, dates, categories and templated strings (`template.ts`, faker).
 - The LLM writes free text once per table (per 50 columns in wider tables): `TEXT_POOL_ROWS` (default 50) rows, reused in larger tables. Tables up to 20 rows with categories or numbers are LLM-written too.
 - `llm.ts` calls the provider chosen in Settings (`settings.ts`, `agent/model.ts`): OpenAI (`OPENAI_MODEL`, default `gpt-6-luna`) or Gemini (`GEMINI_MODEL`, default `gemini-3.5-flash-lite`). A key saved in `server/api.config.json` (git-ignored) wins over `.env`; read on every call.
-- Limit: 100,000 rows per run.
+- Local models (`askLocal` in `llm.ts`): any server with an OpenAI-compatible API (Ollama, LM Studio, llama.cpp, vLLM). It does all the thinking the hosted models do: guardrail, intake, schema design, tool choice in exports. The JSON schema goes into the prompt and, where supported, into `response_format`; replies are checked with zod and mistakes sent back (3 tries).
+- Limit: 5,000,000 rows per run (`MAX_ROWS`).
 - `required.ts`: a schema that drops a user's column, or an existing column not asked to be removed, is sent back. Only optional columns (and foreign keys) may be empty.
 - `conversation.ts`: agent memory per project. The answer to a question is the next message, so it survives restarts. At most 2 questions in a row. Finished conversations over 6000 characters are summarized.
 - `records.ts`: intent `query` ("give me 2 random records", "5 users from Austin"): intake only fills `{ tables, limit, random, filters, version }`; code reads the rows from the version's CSV files (latest by default, at most 50 per table, filters equals/contains/greater_than/less_than) and the chat shows them as tables. No version is created, and the answered request is closed.
@@ -41,6 +42,22 @@ data/                  (git-ignored, override with DATA_DIR)
       user.csv
       subscription.csv
 ```
+
+## Reading large files (`pipeline/csv.ts`)
+
+Nothing loads a whole CSV into memory.
+
+- `getCsvIndex`: one pass finds the row count and the byte position of every 64th row (quotes respected). Cached until the file changes.
+- `readRows`, `readRowsAt`: any page or row number, by reading only its part of the file.
+- Search and filters: one pass in 1 MB pieces. Row numbers of the last 4 searches are kept, so further pages are instant. A cancelled request stops the pass.
+- `FileRows`: rows by number for the ETL export, read in windows of 1024. `sampleRows`: 10,000 spread rows for storage estimates.
+- Zip downloads (`src/zip.ts`) are streamed, up to 4 GB.
+
+Measured on 2.2 million rows (205 MB), before -> after: first page 1.0 s -> 0.24 s, then 2 ms; last page 1.3 s -> 2 ms; a search stays at 1.5 s, its further pages take 1 ms. Generating takes 6 s without the LLM, a Postgres export 17 s; each peaks at about 1 GB of memory.
+
+## Insights (`server/src/insights.ts`)
+
+Finds the domain (healthcare, finance, e-commerce, SaaS, else general) from words in table and column names, then works out up to 4 figures and 3 breakdowns that fit it, plus size and share of filled cells. Code only, no LLM; one pass per file, cached until a file changes. A new domain is an entry in `DOMAINS` there and in `client/lib/domains.ts`.
 
 ## Capacity check (`server/src/capacity/`)
 
@@ -96,7 +113,7 @@ export button -> ETL agent (tool loop) -> SQL agent: inspect_target -> plan_sche
 - `PATCH /api/conversations/:id` `{ title }`: rename a chat (1 to 60 characters).
 - `GET /api/conversations`, `GET /api/conversations/:id`: poll until the last message is not `running`. Other states: `needs_input`, `replied`, `done`, `partial` (some batches failed, FKs may point to missing rows), `rejected`, `failed`.
 - `POST /api/attachments?name=`: file as body (max 5 MB), returns its text to send with a message.
-- `GET`, `PUT /api/settings`: provider and key. Keys are never returned.
+- `GET`, `PUT /api/settings`: provider and key, or for `local` `{ baseUrl, model, apiKey? }`, saved only when the server answers and has the model. Keys are never returned. `POST /api/settings/local-models` `{ baseUrl, apiKey? }`: models on a local server.
 - `PATCH /api/projects/:name` `{ "name": "..." }`: rename. 409 if the name is taken or the project is busy.
 - `POST /api/connections` `{ name, dialect, url }`: save a server from Settings under a unique name, after a test connection (the type must match the URL). `PATCH /api/connections/:id` `{ name }`: rename. `GET /api/connections/:id/databases`: databases on the server. `GET /api/connections/:id/schema?database=`: the database's schema as a .sql attachment `{ name, size, text, truncated, tables }`; marks it a schema source. The browser only ever gets names, types and database names, never the connection string. `DELETE /api/connections/:id`: only when no project uses it.
 - `GET /api/projects/:name/capacity?version=`: capacity check of the project's target without loading (decision, limits, tools, per table). A chat message about capacity, storage or space runs the capacity agent; its facts are context for the reply. Export jobs carry `capacity`.
@@ -106,7 +123,7 @@ export button -> ETL agent (tool loop) -> SQL agent: inspect_target -> plan_sche
 - Tags in the chat box (typing @): `@<project>` tags a project; `@<project>-` lists its versions and export jobs, and `@<project>-v2` sends `version: "v2"` (records are read from it, and intake is told). `@db:` lists saved connections, `@db:<connection>/` their databases; picking one attaches its schema (`GET /api/connections/:id/schema`) as a .sql file to replicate.
 - Messages take `jobs: [id]` (at most 3): export jobs tagged with @. Their details (tables, counts, failed or retried batches, issues, agent steps; never connection strings) are added to the prompt like attached files, and intake answers questions about them as chat. A new chat with only a job tag stays on that job's project.
 - `GET /api/jobs`: every ETL export, newest first, with row and batch counts. Details, including every insert batch with tries, retries (split batches) and errors, are in `GET /api/exports/:id`.
-- `GET /api/projects/:name`: project page data: latest tables (rows counted from the CSVs, cached by file time), versions newest first, target, last 5 exports. `GET /api/projects/:name/versions/:version`: one version's tables.
+- `GET /api/projects/:name`: project page data: latest tables (rows counted from the CSVs, cached by file time), versions newest first, target, last 5 exports. `GET /api/projects/:name/versions/:version`: one version's tables. `GET …/versions/:version/insights`: its domain and key figures.
 - `GET /api/projects/:name/download?version=&format=csv`: every table CSV plus schema.json of one version as a zip (`src/zip.ts`, no dependency). `GET /api/files/raw?download=1` saves one file.
 - `GET /api/exports/:id/report`: PDF report of an export (`src/etl/report.ts`, pdfkit): summary, timeline with time per step, tables, batch stats and every batch, quality checks, issues, final status, failure reason.
 - `GET /api/files`: data folder as a tree.
@@ -115,4 +132,4 @@ export button -> ETL agent (tool loop) -> SQL agent: inspect_target -> plan_sche
 
 ## Dashboard (`client/`)
 
-`/` new chat, `/<conversation-id>` chat, `/files/<path>` CSV, schema or log view, `/project/<name>` project tables, versions and exports (⋯ menu: rename, export, data, delete), `/project/<name>/data/<version>` one version, `/jobs` all exports, `/exports/<id>` an export with its batches, `/settings`. Export buttons on project rows (latest version) and version folders open the target dialog. Sidebar: chats with status marks, recent exports (Jobs), data folder tree. Light theme only. No auth; demo only.
+`/` new chat with domain cards, `/<conversation-id>` chat, `/files/<path>` CSV, schema or log view, `/project/<name>` project tables, versions and exports (⋯ menu: rename, export, data, delete), `/project/<name>/data/<version>` one version, `/jobs` all exports, `/exports/<id>` an export with its batches, `/settings`. Export buttons on project rows (latest version) and version folders open the target dialog. Sidebar: chats with status marks, recent exports (Jobs), data folder tree. Light theme only. No auth; demo only.

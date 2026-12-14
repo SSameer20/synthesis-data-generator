@@ -72,6 +72,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [collapsed, setCollapsed] = useState(false);
   const [jobs, setJobs] = useState<ExportSummary[] | null>(null);
   const [open, setOpen] = useState({ chats: true, jobs: true, data: true });
+  const [allChats, setAllChats] = useState(false);
   const drafts = useRef(new Map<string, Draft>());
 
   const refresh = useCallback(async () => {
@@ -110,6 +111,8 @@ export function AppShell({ children }: { children: ReactNode }) {
   const projects = files?.map((f) => f.name) ?? [];
   const selected = pathname.startsWith("/files/") ? pathname.slice(7).split("/").map(decodeURIComponent).join("/") : null;
 
+  // The open chat stays visible, also when it is an old one.
+  const shownChats = conversations?.filter((c, i) => allChats || i < RECENT_CHATS || pathname === `/${c.id}`) ?? [];
   const recentJobs = jobs?.slice(0, RECENT_JOBS) ?? [];
 
   function toggle(section: "chats" | "jobs" | "data") {
@@ -170,6 +173,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       }}
     >
       <div className={`shell ${collapsed ? "collapsed" : ""}`}>
+        <a className="skip-link" href="#main">Skip to content</a>
         <aside className="sidebar">
           <div className="brand">
             <Link href="/" aria-label="Synthesis, new chat"><span className="brand-mark"><Logo /></span><span className="label">Synthesis</span></Link>
@@ -184,7 +188,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             <SectionButton icon="chat" title="Chats" open={open.chats} onClick={() => toggle("chats")} />
             {open.chats && (
               <ul className="branch chats">
-                {conversations?.map((c) => (
+                {shownChats.map((c) => (
                   <li key={c.id} className="tree-row">
                     <Link href={`/${c.id}`} className={pathname === `/${c.id}` ? "active" : ""} aria-current={pathname === `/${c.id}` ? "page" : undefined} title={c.title}>
                       <span className={`shape ${STATUS[c.status].shape}`} role="img" aria-label={STATUS[c.status].label} title={STATUS[c.status].label} />
@@ -196,6 +200,9 @@ export function AppShell({ children }: { children: ReactNode }) {
                     </span>
                   </li>
                 ))}
+                {conversations && conversations.length > RECENT_CHATS && (
+                  <li><button className="show-all" aria-expanded={allChats} onClick={() => setAllChats(!allChats)}>{allChats ? "Show fewer" : `Show all ${conversations.length}`}</button></li>
+                )}
                 {conversations?.length === 0 && <li className="hint">No chats yet.</li>}
               </ul>
             )}
@@ -236,7 +243,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             <Icon name="settings" /><span className="label">Settings</span>
           </Link>
         </aside>
-        <main className="main">{children}</main>
+        <main className="main" id="main" tabIndex={-1}>{children}</main>
       </div>
       {renaming && (
         <RenameDialog kind="project" current={renaming} validate={projectNameIssue} onSave={(name) => saveProjectName(renaming, name)} onClose={() => setRenaming(null)} />
@@ -283,6 +290,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 }
 
 const RECENT_JOBS = 6;
+const RECENT_CHATS = 6;
 
 function SectionButton({ icon, title, open, onClick }: { icon: "chat" | "jobs" | "data"; title: string; open: boolean; onClick: () => void }) {
   return (

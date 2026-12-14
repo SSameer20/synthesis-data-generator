@@ -1,8 +1,8 @@
-import { createReadStream } from "node:fs";
 import { readdir, stat } from "node:fs/promises";
 import path from "node:path";
 import { listExports } from "./etl/exports.js";
 import { getTarget } from "./etl/targets.js";
+import { getCsvIndex } from "./pipeline/csv.js";
 import type { Dataset } from "./pipeline/schema.js";
 import { projectDir, readLatestSchema, readSchema } from "./pipeline/storage.js";
 
@@ -24,29 +24,8 @@ export interface VersionSummary {
   rows: number;
 }
 
-const counts = new Map<string, { mtimeMs: number; rows: number }>();
-
-/** Data rows in a CSV, without the header. Line breaks inside quotes do not count. Cached by file time. */
-async function countRows(file: string): Promise<number | null> {
-  const info = await stat(file).catch(() => null);
-  if (!info) return null;
-  const cached = counts.get(file);
-  if (cached?.mtimeMs === info.mtimeMs) return cached.rows;
-  let lines = 0;
-  let quoted = false;
-  let last = 10;
-  for await (const chunk of createReadStream(file) as AsyncIterable<Buffer>) {
-    for (const byte of chunk) {
-      if (byte === 34) quoted = !quoted; // "" toggles twice, so escaped quotes cancel out
-      else if (byte === 10 && !quoted) lines++;
-      last = byte;
-    }
-  }
-  if (last !== 10) lines++; // no line break after the last row
-  const rows = Math.max(0, lines - 1);
-  counts.set(file, { mtimeMs: info.mtimeMs, rows });
-  return rows;
-}
+/** Data rows in a CSV, from its cached index. Null when the file is missing. */
+const countRows = (file: string) => getCsvIndex(file).then((index) => index.rows, () => null);
 
 async function summarize(dataset: Dataset, folder: string): Promise<TableSummary[]> {
   return Promise.all(

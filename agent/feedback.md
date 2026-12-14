@@ -144,3 +144,13 @@
 - **Back links** ("← Jobs", "← Home", "← project", "← project / version") on export, project, version and file pages.
 - **Download:** the project and version pages have a Download button that asks for a format (CSV only for now) and, on the project page, a version; it downloads a zip of every table plus schema.json. Each table card has its own download icon for one CSV, no zip.
 - **PDF report** from the export page and from each finished row on Jobs: summary, process timeline with each step's time and share, schema plan and tables, batch figures (wall-clock load time, sum of batch times, average, fastest, slowest, rows per second) and every batch, quality checks, issues, final status and failure reason. Built with pdfkit; zip writer has no dependency.
+
+# Task 15: decision log
+
+- **UI audit first**, in `agent/ui-audit.md`: what was wrong, what changed, what is open.
+- **Four domains: healthcare, finance, e-commerce, SaaS.** The last two match the datasets made so far. A card fills the message box and does not send, so the request can be changed first.
+- **Insights are code, not LLM**: exact, free and the same every time. Amounts have no currency sign, as the data does not say which one.
+- **Local models use the OpenAI-compatible API**, not Ollama's own, so LM Studio, llama.cpp and vLLM work too. That API cannot set the context length, so Settings says how; with Ollama's small default, long requests are cut off silently.
+- **A saved local key is only sent to the address it was saved for**; cloud keys never go to a local server.
+- **Row limit raised from 100,000 to 5 million**, now that generating, browsing, search, downloads and exports no longer hold whole files.
+- **Not tested:** a real local model (none installed here; a stand-in server was used, also in the tests), MySQL exports at this size.

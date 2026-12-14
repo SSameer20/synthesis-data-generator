@@ -4,7 +4,8 @@ import { AppShell } from "@/components/app-shell";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Synthesis Data Generator",
+  title: { default: "Synthesis Data Generator", template: "%s · Synthesis" },
+  description: "Generate realistic, related test data from a description.",
 };
 
 export const viewport: Viewport = { colorScheme: "light" };

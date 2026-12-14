@@ -1,12 +1,13 @@
 import * as z from "zod";
 import type { AskLlm } from "../pipeline/llm.js";
 import type { Log } from "../pipeline/log.js";
+import { eachRow, type Rows } from "../pipeline/csv.js";
 import type { Table } from "../pipeline/schema.js";
 import { checkCapacity, type CapacityCheck } from "./capacity.js";
 import type { Db } from "./database.js";
 import { batchRows, insertSql, normalize, primaryKey, quote, toDbValue } from "./dialect.js";
 import { runQueue, type Job } from "./queue.js";
-import { checkSource, type Source, type SourceCheck } from "./source.js";
+import { checkSource, compactKey, type Source, type SourceCheck } from "./source.js";
 import { addRelationships, applySchema, countRows, inspectTarget, planSchema, type RelationshipResult, type SchemaPlan, type TargetTable } from "./sql-agent.js";
 
 const WORKERS = 4;
@@ -14,6 +15,10 @@ const MAX_RETRY_ROUNDS = 3;
 const MAX_REPAIRS = 2;
 const SAMPLE_ROWS = 25;
 const MAX_STEPS = 30;
+/** Progress is published at most this often while batches load: a large export has thousands of them. */
+const PUBLISH_MS = 250;
+/** Keys read from the target at a time. */
+const KEY_PAGE = 50_000;
 
 export type ToolName =
   | "inspect_target" | "plan_schema" | "check_capacity" | "apply_schema" | "check_source" | "queue_batches"
@@ -160,7 +165,9 @@ export async function runEtl(db: Db, source: Source, ask: AskLlm, log: Log, even
   });
   const progress = (name: string) => tables.find((t) => t.name === name)!;
   const batches = new Map<string, BatchInfo>();
+  let published = 0;
   const publish = () => {
+    published = Date.now();
     events.onTables(tables.map((t) => ({ ...t, issues: [...t.issues] })));
     events.onBatches?.([...batches.values()].map((b) => ({ ...b })));
   };
@@ -169,7 +176,10 @@ export async function runEtl(db: Db, source: Source, ask: AskLlm, log: Log, even
 
   const insertRows = async (table: Table, rows: number[]) => {
     const s = source.tables.get(table.name)!;
-    const values = rows.flatMap((i) => table.columns.map((c, j) => toDbValue(db.dialect, c, s.rows[i][j])));
+    const values = rows.flatMap((i) => {
+      const row = s.rows.at(i)!;
+      return table.columns.map((c, j) => toDbValue(db.dialect, c, row[j]));
+    });
     await db.query(insertSql(db.dialect, table, rows.length), values);
   };
 
@@ -193,7 +203,7 @@ export async function runEtl(db: Db, source: Source, ask: AskLlm, log: Log, even
         Object.assign(batches.get(job.id)!, { status: "done", attempts: job.attempts, durationMs, error: undefined });
         progress(job.payload.table).loadedRows += job.payload.rows.length;
         log("etl", "Batch loaded", { tool: "insert_batch", params: { table: job.payload.table, rows: job.payload.rows.length, attempt: job.attempts }, durationMs });
-        publish();
+        if (Date.now() - published >= PUBLISH_MS) publish();
       },
       onFailed: (job, error) => (Object.assign(batches.get(job.id)!, { status: "failed", attempts: job.attempts, error }), log("etl", "Batch failed", { tool: "insert_batch", params: { table: job.payload.table, rows: job.payload.rows.length, attempt: job.attempts }, error })),
     });
@@ -228,7 +238,7 @@ export async function runEtl(db: Db, source: Source, ask: AskLlm, log: Log, even
       return { summary: `Ran ${done.statements} statements, dropped ${done.droppedForeignKeys} old foreign keys.`, params: done };
     },
     check_source: async () => {
-      state.sourceChecked = checkSource(source);
+      state.sourceChecked = await checkSource(source);
       for (const c of state.sourceChecked) progress(c.table).validRows = c.valid;
       publish();
       const skipped = state.sourceChecked.filter((c) => c.valid < c.rows);
@@ -301,7 +311,7 @@ export async function runEtl(db: Db, source: Source, ask: AskLlm, log: Log, even
           fixed += result.done.reduce((n, j) => n + j.payload.rows.length, 0);
           continue;
         }
-        if (q.mismatched.length) await deleteRows(db, table, q.mismatched.map((i) => s.rows[i]));
+        if (q.mismatched.length) await deleteRows(db, table, q.mismatched.map((i) => s.rows.at(i)!));
         const rows = [...q.missing, ...q.mismatched];
         if (!rows.length) continue;
         const result = await loadJobs(chunk(table, rows), 2);
@@ -396,19 +406,41 @@ export async function qualityCheck(db: Db, source: Source): Promise<TableQuality
     const q: TableQuality = { table: table.name, expected: s.valid.length, target, missing: [], mismatched: [], extra: 0 };
     const keys = primaryKey(table);
     if (keys.length) {
-      const found = await db.query<Record<string, unknown>>(`SELECT ${keys.map((k) => quote(d, k.name)).join(", ")} FROM ${quote(d, table.name)}`);
-      const inTarget = new Set(found.map((r) => keys.map((k) => normalize(k, r[k.name])).join("\u0001")));
-      const sourceKey = (i: number) => keys.map((k) => normalize(k, s.rows[i][table.columns.indexOf(k)])).join("\u0001");
-      q.missing = s.valid.filter((i) => !inTarget.has(sourceKey(i)));
-      q.extra = Math.max(0, target - (s.valid.length - q.missing.length));
-      if (keys.length === 1) q.mismatched = await sampleMismatches(db, table, s.rows, s.valid.filter((i) => !q.missing.includes(i)));
+      const inTarget = await readKeys(db, table, keys);
+      const positions = keys.map((k) => table.columns.indexOf(k));
+      const present: number[] = [];
+      await eachRow(s.rows, s.valid, (row, i) => {
+        const key = compactKey(keys.map((k, n) => normalize(k, row[positions[n]])).join("\u0001"));
+        (inTarget.has(key) ? present : q.missing).push(i);
+      });
+      q.extra = Math.max(0, target - present.length);
+      if (keys.length === 1) q.mismatched = await sampleMismatches(db, table, s.rows, present);
     }
     results.push(q);
   }
   return results;
 }
 
-async function sampleMismatches(db: Db, table: Table, rows: string[][], loaded: number[]): Promise<number[]> {
+/** Every key in the target. Read page by page in key order, so one reply never holds millions of rows. */
+async function readKeys(db: Db, table: Table, keys: Table["columns"]): Promise<Set<string | number>> {
+  const d = db.dialect;
+  const found = new Set<string | number>();
+  const names = keys.map((k) => quote(d, k.name)).join(", ");
+  const paged = keys.length === 1;
+  let after: unknown;
+  for (;;) {
+    const where = after === undefined ? "" : ` WHERE ${names} > ${d === "postgres" ? "$1" : "?"}`;
+    const page = await db.query<Record<string, unknown>>(
+      `SELECT ${names} FROM ${quote(d, table.name)}${paged ? `${where} ORDER BY ${names} LIMIT ${KEY_PAGE}` : ""}`,
+      after === undefined ? [] : [after],
+    );
+    for (const r of page) found.add(compactKey(keys.map((k) => normalize(k, r[k.name])).join("\u0001")));
+    if (!paged || page.length < KEY_PAGE) return found;
+    after = page.at(-1)![keys[0].name];
+  }
+}
+
+async function sampleMismatches(db: Db, table: Table, rows: Rows, loaded: number[]): Promise<number[]> {
   if (!loaded.length) return [];
   const d = db.dialect;
   const [key] = primaryKey(table);
@@ -418,12 +450,12 @@ async function sampleMismatches(db: Db, table: Table, rows: string[][], loaded: 
   const marks = sample.map((_, n) => (d === "postgres" ? `$${n + 1}` : "?")).join(", ");
   const found = await db.query<Record<string, unknown>>(
     `SELECT * FROM ${quote(d, table.name)} WHERE ${quote(d, key.name)} IN (${marks})`,
-    sample.map((i) => toDbValue(d, key, rows[i][j])),
+    sample.map((i) => toDbValue(d, key, rows.at(i)![j])),
   );
   const byKey = new Map(found.map((r) => [normalize(key, r[key.name]), r]));
   return sample.filter((i) => {
-    const row = byKey.get(normalize(key, rows[i][j]));
-    return !row || table.columns.some((c, n) => normalize(c, rows[i][n]) !== normalize(c, row[c.name]));
+    const row = byKey.get(normalize(key, rows.at(i)![j]));
+    return !row || table.columns.some((c, n) => normalize(c, rows.at(i)![n]) !== normalize(c, row[c.name]));
   });
 }
 

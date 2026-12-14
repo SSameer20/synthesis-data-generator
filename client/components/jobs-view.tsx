@@ -62,6 +62,7 @@ export function JobsView() {
           <button key={f} type="button" aria-pressed={filter === f} onClick={() => setFilter(f)}>{LABELS[f]} {all.filter((j) => matches(f, j)).length}</button>
         ))}
       </div>
+      <div className="table-scroll" tabIndex={0} role="region" aria-label="Exports">
       <table className="export-tables jobs-table">
         <thead>
           <tr><th>Export</th><th>Target</th><th>Status</th><th className="num">Rows</th><th>Batches</th><th>Started</th><th className="num">Took</th><th><span className="sr-only">Report</span></th></tr>
@@ -71,12 +72,12 @@ export function JobsView() {
             <tr key={j.id}>
               <td><Link className="job-link" href={`/exports/${j.id}`}>{j.name}</Link>
                 {j.name !== `${j.project} ${j.version}` && <span className="muted job-sub">{j.project} {j.version}</span>}</td>
-              <td className="job-cell"><span className="muted ellipsis" title={j.target.label}>{j.target.database}</span></td>
+              <td><span className="muted ellipsis job-target" title={j.target.label}>{j.target.database}</span></td>
               <td>
                 <span className={`badge ${STATUS[j.status].badge}`}>{STATUS[j.status].label}</span>
                 {j.status === "running" && j.step && <span className="muted job-step"><span className="spinner inline" /> {j.step.replaceAll("_", " ")}</span>}
               </td>
-              <td className="num">{j.rows.toLocaleString("en")} / {j.totalRows.toLocaleString("en")}</td>
+              <td className="num">{j.totalRows ? `${j.rows.toLocaleString("en")} / ${j.totalRows.toLocaleString("en")}` : "–"}</td>
               <td className="muted">
                 {j.batchCount ? `${j.batchCount}${j.retriedBatches ? `, ${j.retriedBatches} retried` : ""}${j.failedBatches ? `, ${j.failedBatches} failed` : ""}` : "–"}
               </td>
@@ -89,9 +90,10 @@ export function JobsView() {
               </td>
             </tr>
           ))}
-          {jobs && !shown.length && <tr><td colSpan={8} className="muted">No exports here yet. Use the export button on a project or version in the sidebar.</td></tr>}
+          {jobs && !shown.length && <tr><td colSpan={8} className="muted">{filter === "all" ? "No exports yet. Use the export button on a project or version in the sidebar." : "No exports match this filter."}</td></tr>}
         </tbody>
       </table>
+      </div>
     </section>
   );
 }

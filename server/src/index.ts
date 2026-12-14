@@ -1,5 +1,7 @@
 import { existsSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { stat } from "node:fs/promises";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import path from "node:path";
 import express, { type NextFunction, type Request, type Response } from "express";
 import * as z from "zod";
@@ -8,15 +10,16 @@ import { redactPii } from "./pipeline/guardrail.js";
 import { AttachmentError, extractFile, MAX_FILE_TEXT } from "./attachments.js";
 import { BusyError, deleteConversation, getConversation, isBusy, listConversations, renameConversation, renameInConversations, sendMessage, type Conversation } from "./conversations.js";
 import { exportReport } from "./etl/report.js";
+import { getInsights } from "./insights.js";
 import { getProjectDetail, getVersion } from "./projects.js";
-import { createZip } from "./zip.js";
+import { MAX_ZIP_BYTES, zipStream, type ZipEntry } from "./zip.js";
 import { listFiles, readCsvPage, resolveDataFile } from "./pipeline/files.js";
 import { deleteProject, isProjectName, projectDir, readSchema, projectExists, renameProject } from "./pipeline/storage.js";
 import { connect } from "./etl/database.js";
 import { listDatabases, readSchemaSnapshot, snapshotToSql } from "./etl/introspect.js";
 import { ExportError, previewCapacity, latestVersion, getExport, renameExport, isExporting, listAllExports, listExports, removeExports, renameInExports, startExport } from "./etl/exports.js";
 import { addConnection, connectionName, connectionUrl, getPublicTargets, markSource, renameConnection, removeConnection, removeTarget, renameTarget, setTarget, TargetError, urlInput } from "./etl/targets.js";
-import { getPublicSettings, isKeyRefused, saveSettings, settingsInput } from "./settings.js";
+import { findLocalProblem, getPublicSettings, isKeyRefused, listLocalModels, localServerInput, LocalServerError, saveSettings, settingsInput } from "./settings.js";
 
 const app = express();
 const port = Number(process.env.PORT ?? 4000);
@@ -149,16 +152,37 @@ app.get("/api/settings", (_req, res) => {
 app.put("/api/settings", async (req, res) => {
   const input = settingsInput.safeParse(req.body);
   if (!input.success) {
-    res.status(400).json({ error: "This does not look like an API key." });
+    const local = req.body?.provider === "local";
+    res.status(400).json({ error: local ? "Enter the server address (http:// or https://) and a model name." : "This does not look like an API key." });
     return;
   }
-  const { provider, apiKey } = input.data;
-  if (apiKey && (await isKeyRefused(provider, apiKey))) {
-    res.status(400).json({ error: `${provider === "openai" ? "OpenAI" : "Gemini"} refused this key.` });
+  if (input.data.provider === "local") {
+    const problem = await findLocalProblem(input.data);
+    if (problem) {
+      res.status(400).json({ error: problem });
+      return;
+    }
+  } else if (input.data.apiKey && (await isKeyRefused(input.data.provider, input.data.apiKey))) {
+    res.status(400).json({ error: `${input.data.provider === "openai" ? "OpenAI" : "Gemini"} refused this key.` });
     return;
   }
   saveSettings(input.data);
   res.json(getPublicSettings());
+});
+
+// Models installed on a local server, to pick from before saving. POST, so a key stays out of the URL.
+app.post("/api/settings/local-models", async (req, res) => {
+  const input = localServerInput.safeParse(req.body);
+  if (!input.success) {
+    res.status(400).json({ error: "Enter the server address, starting with http:// or https://." });
+    return;
+  }
+  try {
+    res.json(await listLocalModels(input.data));
+  } catch (error) {
+    if (!(error instanceof LocalServerError)) throw error;
+    res.status(400).json({ error: error.message });
+  }
 });
 
 app.get("/api/projects/:name", async (req, res) => {
@@ -188,13 +212,25 @@ app.get("/api/projects/:name/download", async (req, res) => {
     return;
   }
   const folder = `${project}-${version}`;
-  const entries = [];
+  const entries: ZipEntry[] = [];
+  let bytes = 0;
   for (const table of dataset.tables) {
-    const data = await readFile(path.join(projectDir(project), version, `${table.name}.csv`)).catch(() => null);
-    if (data) entries.push({ name: `${folder}/${table.name}.csv`, data });
+    const file = path.join(projectDir(project), version, `${table.name}.csv`);
+    const info = await stat(file).catch(() => null);
+    if (!info) continue;
+    bytes += info.size;
+    entries.push({ name: `${folder}/${table.name}.csv`, file });
+  }
+  if (bytes > MAX_ZIP_BYTES) {
+    res.status(400).json({ error: "This version is too large for one zip. Download its tables one by one." });
+    return;
   }
   entries.push({ name: `${folder}/schema.json`, data: Buffer.from(JSON.stringify(dataset, null, 2)) });
-  res.set({ "content-type": "application/zip", "content-disposition": `attachment; filename="${folder.replace(/[^\w.-]+/g, "-")}.zip"` }).send(createZip(entries));
+  res.set({ "content-type": "application/zip", "content-disposition": `attachment; filename="${folder.replace(/[^\w.-]+/g, "-")}.zip"` });
+  // Streamed, so the size of the dataset does not matter for memory. A cancelled download is not an error.
+  await pipeline(Readable.from(zipStream(entries)), res).catch((error) => {
+    if (error.code !== "ERR_STREAM_PREMATURE_CLOSE") throw error;
+  });
 });
 
 app.get("/api/projects/:name/versions/:version", async (req, res) => {
@@ -205,6 +241,17 @@ app.get("/api/projects/:name/versions/:version", async (req, res) => {
     return;
   }
   res.json(summary);
+});
+
+// What the data is about (healthcare, finance, e-commerce, SaaS) and its key figures.
+app.get("/api/projects/:name/versions/:version/insights", async (req, res) => {
+  const { name, version } = req.params;
+  const insights = /^v\d+$/.test(version) && (await projectExists(name)) ? await getInsights(name, version) : undefined;
+  if (!insights) {
+    res.status(404).json({ error: "This version does not exist." });
+    return;
+  }
+  res.json(insights);
 });
 
 app.patch("/api/projects/:name", async (req, res) => {
@@ -475,7 +522,14 @@ app.get("/api/files/table", async (req, res) => {
   }
   const page = Math.max(1, Math.floor(Number(req.query.page)) || 1);
   const search = typeof req.query.search === "string" ? req.query.search : "";
-  res.json({ ...(await readCsvPage(file, page, PAGE_SIZE, search)), page, pageSize: PAGE_SIZE });
+  // Typing in the search box cancels the previous request; stop reading the file then.
+  const abort = new AbortController();
+  res.on("close", () => abort.abort());
+  try {
+    res.json({ ...(await readCsvPage(file, page, PAGE_SIZE, search, abort.signal)), page, pageSize: PAGE_SIZE });
+  } catch (error) {
+    if (!abort.signal.aborted) throw error;
+  }
 });
 
 // The file itself, for schema.json and downloads.

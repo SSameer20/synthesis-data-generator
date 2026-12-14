@@ -6,11 +6,14 @@ import { checkCell, getRange, getTable, isFreeText, isTextContext, type Column, 
 import { readSchema } from "./storage.js";
 import { renderTemplate } from "./template.js";
 
+/** Wider tables are split, so one LLM reply never has to hold hundreds of columns. */
+export const BATCH_COLUMNS = 50;
 /** Free-text rows the LLM writes per table. Larger tables reuse them. */
 const TEXT_POOL_ROWS = Number(process.env.TEXT_POOL_ROWS) || 50;
 /** Tables this small (plans, categories) are written by the LLM: cheap, and their values must fit together. */
 const SMALL_TABLE_ROWS = 20;
 const POOL_ATTEMPTS = 3;
+const YIELD_ROWS = 500;
 
 /** One generator's share of a table: rows `start` to `start + count - 1` of `columns`. */
 export interface Batch {
@@ -32,6 +35,8 @@ interface SharedRow {
   words: Map<string, string>;
   /** Values that other columns must not be below. */
   cells: Map<string, string>;
+  /** Column ranges still to be filled; the row is forgotten after the last one. */
+  waiting: number;
 }
 
 /** Shared by all batches of one run. */
@@ -62,8 +67,7 @@ export async function generateBatch(ask: AskLlm, batch: Batch, cache: RunCache):
   }
   const texts = await pool;
 
-  const rows = Array.from({ length: batch.count }, (_, i) => {
-    const index = batch.start + i;
+  const createRow = (index: number): string[] => {
     // Use every pool row once before repeating.
     // No prototype, so a column named "constructor" starts out empty.
     const row: Row = Object.assign(Object.create(null), texts[index % texts.length]);
@@ -80,16 +84,23 @@ export async function generateBatch(ask: AskLlm, batch: Batch, cache: RunCache):
       const value = getCell(c);
       return c.unique && isFreeText(c) ? makeUnique(cache, `${table.name}.${c.name}`, value, index) : value;
     });
-  });
+  };
+  const rows: string[][] = [];
+  for (let i = 0; i < batch.count; i++) {
+    rows.push(createRow(batch.start + i));
+    // Let the API answer while large batches are filled.
+    if (i % YIELD_ROWS === YIELD_ROWS - 1) await new Promise((resolve) => setImmediate(resolve));
+  }
   await writePart(batch, rows);
 }
 
 /** Generators that fill different columns of the same row get the same object. */
 function sharedRow(cache: RunCache, table: Table, columns: Column[], index: number): SharedRow {
-  if (columns.length === table.columns.length) return { words: new Map(), cells: new Map() };
+  if (columns.length === table.columns.length) return { words: new Map(), cells: new Map(), waiting: 0 };
   const key = `${table.name}/${index}`;
-  const shared = cache.rows.get(key) ?? { words: new Map(), cells: new Map() };
-  cache.rows.set(key, shared);
+  const shared = cache.rows.get(key) ?? { words: new Map(), cells: new Map(), waiting: Math.ceil(table.columns.length / BATCH_COLUMNS) };
+  if (--shared.waiting > 0) cache.rows.set(key, shared);
+  else cache.rows.delete(key);
   return shared;
 }
 

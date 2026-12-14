@@ -1,6 +1,5 @@
-import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { parseCsv } from "../pipeline/files.js";
+import { eachRow, FileRows, getCsvIndex, type Rows } from "../pipeline/csv.js";
 import type { Column, Dataset, Table } from "../pipeline/schema.js";
 import { readSchema, versionDir } from "../pipeline/storage.js";
 import { primaryKey } from "./dialect.js";
@@ -8,8 +7,9 @@ import { primaryKey } from "./dialect.js";
 /** One table of the version folder, with cells in schema column order. */
 export interface SourceTable {
   table: Table;
-  rows: string[][];
-  /** Rows that pass the source checks; only these are loaded. */
+  /** Read from the file when needed, so millions of rows do not fill the memory. */
+  rows: Rows;
+  /** Numbers of the rows that pass the source checks; only these are loaded. */
   valid: number[];
   issues: string[];
 }
@@ -26,16 +26,14 @@ export async function readSource(project: string, version: string): Promise<Sour
   const tables = new Map<string, SourceTable>();
   for (const table of dataset.tables) {
     const file = path.join(versionDir(project, version), `${table.name}.csv`);
-    const text = await readFile(file, "utf8").catch(() => null);
-    if (text === null) {
+    const index = await getCsvIndex(file).catch(() => null);
+    if (!index) {
       tables.set(table.name, { table, rows: [], valid: [], issues: [`${table.name}.csv is missing in ${version}.`] });
       continue;
     }
-    const [header = [], ...raw] = parseCsv(text);
-    const index = table.columns.map((c) => header.indexOf(c.name));
-    const issues = table.columns.filter((_, i) => index[i] < 0).map((c) => `Column ${c.name} is missing in ${table.name}.csv.`);
-    const rows = raw.map((r) => index.map((i) => (i < 0 ? "" : (r[i] ?? ""))));
-    tables.set(table.name, { table, rows, valid: rows.map((_, i) => i), issues });
+    const order = table.columns.map((c) => index.columns.indexOf(c.name));
+    const issues = table.columns.filter((_, i) => order[i] < 0).map((c) => `Column ${c.name} is missing in ${table.name}.csv.`);
+    tables.set(table.name, { table, rows: new FileRows(index, order), valid: Array.from({ length: index.rows }, (_, i) => i), issues });
   }
   return { project, version, dataset, tables };
 }
@@ -46,6 +44,12 @@ export function keyOf(table: Table, row: string[]): string | null {
   if (!keys.length) return null;
   return keys.map((k) => row[table.columns.indexOf(k)]).join("\u0001");
 }
+
+/**
+ * A key to remember in a Set. Whole numbers take less memory than text, and other keys are copied: a piece
+ * of a split string would keep the whole text it came from in memory.
+ */
+export const compactKey = (key: string): string | number => (/^[1-9]\d{0,14}$/.test(key) ? Number(key) : Buffer.from(key).toString());
 
 const CHECKS: Record<Column["type"], RegExp> = {
   string: /[\s\S]*/,
@@ -69,40 +73,50 @@ export interface SourceCheck {
 }
 
 /** ETL tool check_source: leaves out rows the target would refuse, so one bad row never fails a whole batch. */
-export function checkSource(source: Source): SourceCheck[] {
-  const keySets = new Map<string, Set<string>>();
+export async function checkSource(source: Source): Promise<SourceCheck[]> {
+  const keySets = new Map<string, Set<string | number>>();
   const results: SourceCheck[] = [];
   for (const s of source.tables.values()) {
     const { table, rows } = s;
-    const seen = new Set<string>();
+    const seen = new Set<string | number>();
     const check: SourceCheck = { table: table.name, rows: rows.length, valid: 0, duplicateKeys: 0, missingRequired: 0, badValues: 0, orphans: 0 };
-    s.valid = rows.flatMap((row, i) => {
-      const key = keyOf(table, row);
-      if (key !== null) {
-        if (seen.has(key)) return (check.duplicateKeys++, []);
+    /** Counts why a row is left out, or returns true. */
+    const isValid = (row: string[]): boolean => {
+      const text = keyOf(table, row);
+      if (text !== null) {
+        const key = compactKey(text);
+        if (seen.has(key)) return (check.duplicateKeys++, false);
         seen.add(key);
       }
       for (const [j, c] of table.columns.entries()) {
         const cell = row[j];
         if (cell === "") {
-          if (!c.nullable || c.primaryKey) return (check.missingRequired++, []);
+          if (!c.nullable || c.primaryKey) return (check.missingRequired++, false);
         } else if (!CHECKS[c.type].test(cell.trim())) {
-          return (check.badValues++, []);
+          return (check.badValues++, false);
         }
       }
-      return [i];
+      return true;
+    };
+    const valid: number[] = [];
+    await eachRow(rows, null, (row, i) => {
+      if (isValid(row)) valid.push(i);
     });
+    s.valid = valid;
     check.valid = s.valid.length;
     keySets.set(table.name, seen);
     results.push(check);
   }
   for (const s of source.tables.values()) {
     const check = results.find((r) => r.table === s.table.name)!;
-    for (const [j, c] of s.table.columns.entries()) {
+    const links = s.table.columns.flatMap((c, j) => {
       const parent = c.references && keySets.get(c.references);
-      if (!parent) continue;
-      for (const i of s.valid) if (s.rows[i][j] !== "" && !parent.has(s.rows[i][j])) check.orphans++;
-    }
+      return parent ? [{ j, parent }] : [];
+    });
+    if (!links.length) continue;
+    await eachRow(s.rows, s.valid, (row) => {
+      for (const { j, parent } of links) if (row[j] !== "" && !parent.has(compactKey(row[j]))) check.orphans++;
+    });
   }
   for (const r of results) {
     const s = source.tables.get(r.table)!;

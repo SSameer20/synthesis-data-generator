@@ -91,10 +91,10 @@ test("dialects: types, keys and inserts for Postgres and MySQL", () => {
 test("source check leaves out rows the target would refuse", async () => {
   await writeVersion("shop", "v1", dataset, { users: usersCsv, orders: ordersCsv });
   const source = await readSource("shop", "v1");
-  const checks = checkSource(source);
+  const checks = await checkSource(source);
   assert.deepEqual(checks.map((c) => [c.table, c.rows, c.valid]), [["users", 3, 3], ["orders", 7, 4]]);
   assert.deepEqual([checks[1].duplicateKeys, checks[1].badValues, checks[1].missingRequired], [1, 1, 1]);
-  assert.equal(source.tables.get("users")!.rows[2][1], "c, quoted@example.com");
+  assert.equal(source.tables.get("users")!.rows.at(2)![1], "c, quoted@example.com");
 });
 
 test("tool order: code allows only safe next steps", () => {
@@ -122,7 +122,8 @@ test("capacity: storage estimated from the CSV values", async () => {
   // Ten times the rows takes about ten times the space.
   const big = await readSource("sized", "v1");
   const s = big.tables.get("orders")!;
-  s.rows = Array.from({ length: 10 }, () => s.rows).flat();
+  const once = Array.from({ length: s.rows.length }, (_, i) => s.rows.at(i)!);
+  s.rows = Array.from({ length: 10 }, () => once).flat();
   const [, small] = capacity.estimateStorage("postgres", source);
   const [, large] = capacity.estimateStorage("postgres", big);
   assert.ok(Math.abs(large.bytes / small.bytes - 10) < 0.5);
@@ -191,17 +192,19 @@ test("export report: a PDF with every section; batch figures", async () => {
   assert.deepEqual([stats.count, stats.done, stats.split, stats.retried, stats.averageMs, stats.minMs, stats.maxMs], [2, 2, 1, 1, 200, 100, 300]);
 });
 
-test("zip: entries survive a round trip", async () => {
-  const { createZip } = await import("../src/zip.js");
-  const { inflateRawSync, crc32 } = await import("node:zlib");
-  const data = Buffer.from("id,name\n1,é\n".repeat(100));
-  const zip = createZip([{ name: "p-v1/users.csv", data }]);
-  assert.equal(zip.readUInt32LE(0), 0x04034b50);
-  const nameLength = zip.readUInt16LE(26);
-  const packed = zip.subarray(30 + nameLength, 30 + nameLength + zip.readUInt32LE(18));
-  assert.deepEqual(inflateRawSync(packed), data);
-  assert.equal(zip.readUInt32LE(14), crc32(data));
-  assert.equal(zip.readUInt32LE(zip.length - 22), 0x06054b50);
+test("zip: streamed files and buffers survive a round trip", async () => {
+  const { zipStream } = await import("../src/zip.js");
+  const { execFileSync } = await import("node:child_process");
+  const text = "id,name\n1,é\n".repeat(100_000);
+  await writeFile(path.join(dir, "big.csv"), text);
+  const chunks: Buffer[] = [];
+  for await (const chunk of zipStream([{ name: "p-v1/users.csv", file: path.join(dir, "big.csv") }, { name: "p-v1/schema.json", data: Buffer.from("{}") }])) chunks.push(chunk);
+  assert.ok(chunks.length > 4, "written in pieces");
+  await writeFile(path.join(dir, "x.zip"), Buffer.concat(chunks));
+  const unzip = (...args: string[]) => execFileSync("unzip", args, { maxBuffer: 1e8 }).toString();
+  assert.match(unzip("-t", path.join(dir, "x.zip")), /No errors detected/);
+  assert.equal(unzip("-p", path.join(dir, "x.zip"), "p-v1/users.csv"), text);
+  assert.equal(unzip("-p", path.join(dir, "x.zip"), "p-v1/schema.json"), "{}");
 });
 
 test("names and masking", () => {

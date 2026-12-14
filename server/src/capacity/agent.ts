@@ -2,6 +2,7 @@ import * as z from "zod";
 import type { AskLlm } from "../pipeline/llm.js";
 import type { Log } from "../pipeline/log.js";
 import { readFile } from "node:fs/promises";
+import { sampleRows } from "../pipeline/csv.js";
 import path from "node:path";
 import { projectDir } from "../pipeline/storage.js";
 import { datasetSchema, type Dataset } from "../pipeline/schema.js";
@@ -132,7 +133,7 @@ async function incomingRows(provider: ReturnType<typeof providerFor>, project: s
     const sourceRows = samples.reduce((n, s) => n + s.rows.length, 0);
     if (sourceRows > 0) {
       const factor = rows ? rows / sourceRows : 1;
-      const tables = estimateRows(provider, samples.map((s) => ({ ...s, count: Math.round(s.rows.length * factor) })));
+      const tables = estimateRows(provider, samples.map(({ table, rows }) => ({ table, rows: sampleRows(rows), count: Math.round(rows.length * factor) })));
       return { tables, scaled: !!rows && rows !== sourceRows, sourceRows, basis: rows && rows !== sourceRows ? `values of ${project} ${version}, scaled to ${rows.toLocaleString("en")} rows` : `the ${sourceRows.toLocaleString("en")} rows of ${project} ${version}` };
     }
   }
