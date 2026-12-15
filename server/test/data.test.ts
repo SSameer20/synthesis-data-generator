@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
@@ -9,6 +9,7 @@ const dir = await mkdtemp(path.join(tmpdir(), "data-"));
 process.env.DATA_DIR = dir;
 process.env.TARGETS_CONFIG = path.join(dir, ".targets.json");
 const { FileRows, getCsvIndex, parseCsv, readChunks, readCsvPage, readRows, readRowsAt, sampleRows } = await import("../src/pipeline/csv.js");
+const { readLogPage } = await import("../src/pipeline/log-pages.js");
 const { detectDomain, getInsights } = await import("../src/insights.js");
 const { planBatches } = await import("../src/pipeline/orchestrator.js");
 after(() => rm(dir, { recursive: true }));
@@ -105,4 +106,27 @@ test("insights: domain, figures and breakdowns from the files", async () => {
   assert.equal(await getInsights("clinic", "v9"), undefined);
   await rm(path.join(folder, "patients.csv"));
   assert.equal((await getInsights("clinic", "v1"))!.rows, 4);
+});
+
+test("logs: newest first in pages, totals, appended, half-written, damaged and replaced files", async () => {
+  const file = path.join(dir, "logs.jsonl");
+  const line = (i: number) => `${JSON.stringify({ time: "t", runId: "r", agent: "a", event: `é ${i}`, data: { inputTokens: 2, outputTokens: 1 } })}\n`;
+  const events = async (page: number) => (await readLogPage(file, page, 10)).entries.map((e) => e.event);
+  await writeFile(file, Array.from({ length: 25 }, (_, i) => line(i)).join(""));
+  const first = await readLogPage(file, 1, 10);
+  assert.deepEqual([first.totalRows, first.inputTokens, first.outputTokens, first.entries[0].event, first.entries[0].position], [25, 50, 25, "é 24", 24]);
+  assert.deepEqual(await events(3), ["é 4", "é 3", "é 2", "é 1", "é 0"]);
+  assert.deepEqual(await events(4), []);
+
+  const next = line(25);
+  await appendFile(file, next.slice(0, 20));
+  assert.equal((await readLogPage(file, 1, 10)).totalRows, 25);
+  await appendFile(file, `${next.slice(20)}{broken\n`);
+  const pages = await Promise.all([readLogPage(file, 1, 10), readLogPage(file, 1, 10)]);
+  for (const p of pages) assert.deepEqual([p.totalRows, p.inputTokens, p.entries[0].event, p.entries[1].event], [27, 52, "Unreadable line", "é 25"]);
+
+  await writeFile(file, line(7));
+  assert.deepEqual(await events(1), ["é 7"]);
+  await writeFile(file, "");
+  assert.deepEqual(await events(1), []);
 });

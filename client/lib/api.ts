@@ -41,6 +41,18 @@ export interface LogEntry {
   agent: string;
   event: string;
   data: Record<string, unknown>;
+  /** Line number in the log, from 0. */
+  position: number;
+}
+
+/** Newest entries first. The token totals are of the whole log. */
+export interface LogPage {
+  entries: LogEntry[];
+  page: number;
+  pageSize: number;
+  totalRows: number;
+  inputTokens: number;
+  outputTokens: number;
 }
 
 export interface RunResult {
@@ -218,11 +230,8 @@ export const saveSettings = (input: SettingsInput) => sendJson<Settings>("PUT", 
 /** Models installed on a local server. */
 export const getLocalModels = (baseUrl: string, apiKey?: string) => sendJson<string[]>("POST", "/api/settings/local-models", { baseUrl, apiKey });
 
-export async function getLogs(path: string, signal: AbortSignal): Promise<LogEntry[]> {
-  const res = await fetch(rawFileUrl(path), { signal, cache: "no-store" });
-  if (!res.ok) throw new Error("Cannot load the log.");
-  return (await res.text()).split("\n").filter(Boolean).map((line) => JSON.parse(line));
-}
+export const getLogs = (path: string, page: number, signal: AbortSignal) =>
+  request<LogPage>(`/api/files/logs?${query({ path, page: String(page) })}`, { signal });
 
 export const renameProject = (project: string, name: string) =>
   sendJson<{ name: string }>("PATCH", `/api/projects/${encodeURIComponent(project)}`, { name });

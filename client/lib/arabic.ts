@@ -175,6 +175,8 @@ export const ARABIC = {
   "Log entries": "إدخالات السجل",
 
   // Files
+  "Find a project": "ابحث عن مشروع",
+  "No matching projects.": "لا توجد مشاريع مطابقة.",
   "Search rows": "ابحث في الصفوف",
   Searching: "جارٍ البحث",
   "{n} matching rows": "{n} صف مطابق",

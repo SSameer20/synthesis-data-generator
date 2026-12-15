@@ -4,11 +4,12 @@ import { useEffect, useState } from "react";
 import { getTable, type TablePage } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
 import { FileHeader } from "./file-header";
+import { Pager } from "./pager";
 
 const isNumeric = (value: string) => /^-?\d+(\.\d+)?$/.test(value);
 
 export function TablePreview({ path }: { path: string }) {
-  const { language, tr, msg, rich } = useI18n();
+  const { language, tr, msg } = useI18n();
   const [query, setQuery] = useState({ page: 1, search: "" });
   const [data, setData] = useState<TablePage | null>(null);
   const [error, setError] = useState("");
@@ -35,12 +36,8 @@ export function TablePreview({ path }: { path: string }) {
     };
   }, [path, query]);
 
-  const pages = data ? Math.max(1, Math.ceil(data.totalRows / data.pageSize)) : 1;
-  const first = data && data.totalRows > 0 ? (data.page - 1) * data.pageSize + 1 : 0;
   // Right-align amounts, but not ids: those are labels.
   const numeric = data?.columns.map((c, i) => !/(^|_)id$/.test(c) && data.rows.every((row) => row[i] === "" || isNumeric(row[i]))) ?? [];
-
-  const go = (page: number) => setQuery({ ...query, page: Math.min(pages, Math.max(1, page)) });
 
   // Nothing to search or download.
   if (error && !data) {
@@ -93,25 +90,7 @@ export function TablePreview({ path }: { path: string }) {
             </table>
             {data.rows.length === 0 && <p className="empty">{tr("No matching rows.")}</p>}
           </div>
-          <footer className="pager">
-            <span className="muted">
-              {tr("{range} of {total}", { range: `${first.toLocaleString("en")}–${(first ? first + data.rows.length - 1 : 0).toLocaleString("en")}`, total: data.totalRows.toLocaleString("en") })}
-            </span>
-            <button className="button" disabled={query.page <= 1} onClick={() => go(1)}>{tr("First")}</button>
-            <button className="button" disabled={query.page <= 1} onClick={() => go(query.page - 1)}>{tr("Previous")}</button>
-            <form
-              key={query.page}
-              className="page-jump"
-              onSubmit={(e) => {
-                e.preventDefault();
-                go(Math.floor(Number(new FormData(e.currentTarget).get("page"))) || 1);
-              }}
-            >
-              <label>{rich("Page {input} of {n}", { input: <input name="page" inputMode="numeric" defaultValue={query.page} aria-label={tr("Page, of {n}", { n: pages })} size={Math.max(2, String(pages).length)} />, n: pages.toLocaleString("en") })}</label>
-            </form>
-            <button className="button" disabled={query.page >= pages} onClick={() => go(query.page + 1)}>{tr("Next")}</button>
-            <button className="button" disabled={query.page >= pages} onClick={() => go(pages)}>{tr("Last")}</button>
-          </footer>
+          <Pager page={query.page} pageSize={data.pageSize} count={data.rows.length} totalRows={data.totalRows} onPage={(page) => setQuery({ ...query, page })} />
         </>
       )}
     </section>

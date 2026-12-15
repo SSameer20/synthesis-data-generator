@@ -1314,6 +1314,12 @@ textarea {
   color: var(--muted);
   font-size: 13px;
 }
+.tree-filter {
+  width: calc(100% - 6px);
+  margin: 3px 3px 6px;
+  padding: 6px 10px;
+  font-size: 13px;
+}
 .search {
   width: 260px;
   max-width: 100%;

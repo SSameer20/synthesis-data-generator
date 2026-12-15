@@ -7,6 +7,7 @@ import express, { type NextFunction, type Request, type Response } from "express
 import * as z from "zod";
 import { askAssistant } from "./agent/agent.js";
 import { redactPii } from "./pipeline/guardrail.js";
+import { readLogPage } from "./pipeline/log-pages.js";
 import { AttachmentError, extractFile, MAX_FILE_TEXT } from "./attachments.js";
 import { BusyError, deleteConversation, getConversation, isBusy, listConversations, renameConversation, renameInConversations, sendMessage, type Conversation } from "./conversations.js";
 import { exportReport } from "./etl/report.js";
@@ -530,6 +531,17 @@ app.get("/api/files/table", async (req, res) => {
   } catch (error) {
     if (!abort.signal.aborted) throw error;
   }
+});
+
+// One page of a log as JSON, newest entries first: ?path=project-x/logs.jsonl&page=1
+app.get("/api/files/logs", async (req, res) => {
+  const file = resolveDataFile(req.query.path);
+  if (!file?.endsWith(".jsonl") || !existsSync(file)) {
+    res.status(404).json({ error: "file not found" });
+    return;
+  }
+  const page = Math.max(1, Math.floor(Number(req.query.page)) || 1);
+  res.json(await readLogPage(file, page, PAGE_SIZE));
 });
 
 // The file itself, for schema.json and downloads.

@@ -26,7 +26,7 @@ message -> guardrail -> intake -> (question or reply to user) or research -> pla
 - `records.ts`: intent `query` ("give me 2 random records", "5 users from Austin"): intake only fills `{ tables, limit, random, filters, version }`; code reads the rows from the version's CSV files (latest by default, at most 50 per table, filters equals/contains/greater_than/less_than) and the chat shows them as tables. No version is created, and the answered request is closed.
 - `sql-tables.ts`: reads CREATE TABLE (and ALTER TABLE keys) from a message, so an attached .sql file can be drawn before any data exists.
 - `diagram.ts`: draws tables as Mermaid code from the schema, the attached SQL or an earlier proposal. SQL-like Mermaid from a model is repaired; an unusable block diagram is replaced by one drawn by code. A message that plainly asks for a schema or diagram always gets one when tables are known, whatever intent the model picks (`asksForDiagram`). Proposed schemas and architecture diagrams are Mermaid code from intake. The chat renders them with `mermaid`.
-- `log.ts`: every LLM call (model, tokens, instructions, input, output) and tool call (`data.tool`, `data.params`). Redacted text only.
+- `log.ts`: every LLM call (model, tokens, instructions, input, output) and tool call (`data.tool`, `data.params`). Redacted text only. `log-pages.ts` serves a log in pages, newest first; its line index grows with the file.
 
 Outside the pipeline:
 - `conversations.ts`: chats shown in the dashboard, saved in `data/conversation.json` with messages, times and tool activity. A new chat creates a project; follow-ups stay on it; an @ tag switches project.

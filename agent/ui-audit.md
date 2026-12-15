@@ -21,12 +21,12 @@ Checked every page at 1440x900 and 390x844 in Chromium, against a copy of the re
 | Jobs, phone | Table ran out of the page | Table scrolls on its own |
 | Jobs | A filter without matches said there are no exports | Own text for an empty filter |
 | Sidebar | A long chat list pushed Data and Jobs out of view | Six latest chats plus the open one, "Show all" for the rest |
+| Log | The whole log was sent to the browser; one damaged line hid all of it | Pages of entries from the server, newest first; a damaged line is marked |
+| Sidebar | No way to find a project in a long data tree | A filter from 11 projects on |
 | All | Every browser tab had the same title | Page, project or file name in the title |
 | All | No way past the sidebar with the keyboard | "Skip to content" link |
 
 ## Open
 
-- A log opens whole in the browser; a project with thousands of runs needs paging.
-- The data tree has no filter; useful from about 30 projects.
 - Light theme only, as decided in task 3.
 - Not tested with a screen reader.

@@ -1,0 +1,3 @@
+- setup schadcn in client and
+- use `npx shadcn@latest add code-block` all the usage is listed at `agent/ref/schadcn/code-block.md`
+- I want to use this when user request some SQL codes or asks logs what ever we can use to make our app more good add visualising things.

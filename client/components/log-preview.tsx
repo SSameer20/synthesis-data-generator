@@ -1,11 +1,12 @@
 "use client";
 
 import { Fragment, useEffect, useState } from "react";
-import { errorMessage, getLogs, type LogEntry } from "@/lib/api";
+import { errorMessage, getLogs, type LogEntry, type LogPage } from "@/lib/api";
 import { formatDuration } from "@/lib/format";
 import { useI18n } from "@/lib/i18n";
 import { FileHeader } from "./file-header";
 import { Icon } from "./icons";
+import { Pager } from "./pager";
 
 const LABELS: Record<string, string> = {
   durationMs: "Duration",
@@ -42,7 +43,8 @@ const isShort = (value: unknown) => value === null || typeof value !== "object" 
 
 export function LogPreview({ path }: { path: string }) {
   const { tr, msg } = useI18n();
-  const [entries, setEntries] = useState<LogEntry[] | null>(null);
+  const [log, setLog] = useState<LogPage | null>(null);
+  const [page, setPage] = useState(1);
   const [error, setError] = useState("");
   const [reload, setReload] = useState(0);
   // By position in the file, which stays the same when lines are added.
@@ -50,9 +52,9 @@ export function LogPreview({ path }: { path: string }) {
 
   useEffect(() => {
     const abort = new AbortController();
-    getLogs(path, abort.signal).then(
+    getLogs(path, page, abort.signal).then(
       (loaded) => {
-        setEntries(loaded);
+        setLog(loaded);
         setError("");
       },
       (e) => {
@@ -60,7 +62,7 @@ export function LogPreview({ path }: { path: string }) {
       },
     );
     return () => abort.abort();
-  }, [path, reload]);
+  }, [path, page, reload]);
 
   function toggle(index: number) {
     const next = new Set(open);
@@ -68,27 +70,27 @@ export function LogPreview({ path }: { path: string }) {
     setOpen(next);
   }
 
-  const sum = (key: string) => entries?.reduce((total, e) => total + Number(e.data[key] ?? 0), 0) ?? 0;
-  const detail = tr("{entries} entries, {input} input tokens, {output} output tokens. Newest first.", { entries: number(entries?.length), input: number(sum("inputTokens")), output: number(sum("outputTokens")) });
+  const detail = tr("{entries} entries, {input} input tokens, {output} output tokens. Newest first.", { entries: number(log?.totalRows), input: number(log?.inputTokens), output: number(log?.outputTokens) });
 
   return (
     <section className="file-view">
-      <FileHeader path={path} detail={entries ? detail : error ? "" : tr("Loading")}>
+      <FileHeader path={path} detail={log ? detail : error ? "" : tr("Loading")}>
         <button className="button" onClick={() => setReload(reload + 1)}>{tr("Refresh")}</button>
       </FileHeader>
       {error && <p className="notice error">{msg(error)}</p>}
-      {entries && (
-        <div className="table-wrap" tabIndex={0} dir="ltr" lang="en" aria-label={tr("Log entries")}>
+      {log && (
+        <>
+        <div className="table-wrap" key={log.page} tabIndex={0} dir="ltr" lang="en" aria-label={tr("Log entries")}>
           <table className="log">
             <thead>
               <tr><th /><th>Date &amp; time</th><th>Event</th><th>Agent</th><th>Tool or model</th><th className="number">Input tokens</th><th className="number">Output tokens</th><th className="number">Duration</th></tr>
             </thead>
             <tbody>
-              {entries.map((entry, i) => (
-                <Fragment key={i}>
-                  <tr className="log-row" onClick={() => toggle(i)}>
-                    <td><button className="icon-button" aria-label={`Details of ${entry.event}`} aria-expanded={open.has(i)}><Icon name="chevron" className="chevron" /></button></td>
-                    <td>{formatDate(entry.time)}</td>
+              {log.entries.map((entry) => (
+                <Fragment key={entry.position}>
+                  <tr className="log-row" onClick={() => toggle(entry.position)}>
+                    <td><button className="icon-button" aria-label={`Details of ${entry.event}`} aria-expanded={open.has(entry.position)}><Icon name="chevron" className="chevron" /></button></td>
+                    <td>{entry.time ? formatDate(entry.time) : "—"}</td>
                     <td><span className={`badge ${badgeColor(entry)}`}>{entry.event}</span></td>
                     <td>{entry.agent}</td>
                     <td>{String(entry.data.tool ?? entry.data.model ?? "—")}</td>
@@ -96,12 +98,14 @@ export function LogPreview({ path }: { path: string }) {
                     <td className="number">{number(entry.data.outputTokens)}</td>
                     <td className="number">{entry.data.durationMs === undefined ? "—" : formatDuration(Number(entry.data.durationMs))}</td>
                   </tr>
-                  {open.has(i) && <tr className="log-details"><td colSpan={8}><Details entry={entry} /></td></tr>}
+                  {open.has(entry.position) && <tr className="log-details"><td colSpan={8}><Details entry={entry} /></td></tr>}
                 </Fragment>
-              )).reverse()}
+              ))}
             </tbody>
           </table>
         </div>
+        {log.totalRows > log.pageSize && <Pager page={page} pageSize={log.pageSize} count={log.entries.length} totalRows={log.totalRows} onPage={setPage} />}
+        </>
       )}
     </section>
   );

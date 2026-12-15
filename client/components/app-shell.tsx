@@ -78,6 +78,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [jobs, setJobs] = useState<ExportSummary[] | null>(null);
   const [open, setOpen] = useState({ chats: true, jobs: true, data: true });
   const [allChats, setAllChats] = useState(false);
+  const [projectFilter, setProjectFilter] = useState("");
   const drafts = useRef(savedDrafts);
 
   const refresh = useCallback(async () => {
@@ -117,6 +118,9 @@ export function AppShell({ children }: { children: ReactNode }) {
   const selected = pathname.startsWith("/files/") ? pathname.slice(7).split("/").map(decodeURIComponent).join("/") : null;
 
   // The open chat stays visible, also when it is an old one.
+  // Ignored once the input is gone, so a forgotten filter cannot hide projects.
+  const needle = files && files.length > FILTER_FROM ? projectFilter.trim().toLowerCase() : "";
+  const shownFiles = (files ?? []).filter((f) => f.name.toLowerCase().includes(needle));
   const shownChats = conversations?.filter((c, i) => allChats || i < RECENT_CHATS || pathname === `/${c.id}`) ?? [];
   const recentJobs = jobs?.slice(0, RECENT_JOBS) ?? [];
 
@@ -215,8 +219,12 @@ export function AppShell({ children }: { children: ReactNode }) {
             <SectionButton icon="data" title={tr("Data")} open={open.data} onClick={() => toggle("data")} />
             {open.data && (
               <div className="branch tree">
-                <FileTree nodes={files ?? []} selected={selected} onRename={setRenaming} onDelete={(project) => setDeleting({ kind: "project", project })} onExport={(project, version) => setExporting({ project, version })} />
+                {files && files.length > FILTER_FROM && (
+                  <input className="tree-filter" type="search" dir="auto" placeholder={tr("Find a project")} aria-label={tr("Find a project")} value={projectFilter} onChange={(e) => setProjectFilter(e.target.value)} />
+                )}
+                <FileTree nodes={shownFiles} selected={selected} onRename={setRenaming} onDelete={(project) => setDeleting({ kind: "project", project })} onExport={(project, version) => setExporting({ project, version })} />
                 {files?.length === 0 && <p className="hint">{tr("No datasets yet.")}</p>}
+                {!!files?.length && shownFiles.length === 0 && <p className="hint" role="status">{tr("No matching projects.")}</p>}
               </div>
             )}
             <hr />
@@ -296,6 +304,8 @@ export function AppShell({ children }: { children: ReactNode }) {
 
 const RECENT_JOBS = 6;
 const RECENT_CHATS = 6;
+/** A filter for the data tree appears above this many projects. */
+const FILTER_FROM = 10;
 
 function SectionButton({ icon, title, open, onClick }: { icon: "chat" | "jobs" | "data"; title: string; open: boolean; onClick: () => void }) {
   return (
