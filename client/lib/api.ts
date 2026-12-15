@@ -120,6 +120,8 @@ export interface AssistantMessage {
   /** Mermaid code. */
   diagram?: string;
   /** Rows read from the generated files, for "show me N records". */
+  /** A SQL query the user asked for; it was not run. */
+  sql?: string;
   records?: { table: string; columns: string[]; rows: string[][]; matched: number; total: number }[];
   activity: Activity[];
 }

@@ -2519,6 +2519,69 @@ dialog p {
   border-bottom: 0;
 }
 
+.code-block {
+  width: 100%;
+  min-width: 0;
+  margin: 10px 0 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+  text-align: left;
+}
+.code-block figcaption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 6px 4px 14px;
+  border-bottom: 1px solid var(--line);
+  background: var(--side);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+.code-block button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.code-block button:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.code-block .icon {
+  width: 14px;
+  height: 14px;
+}
+.code-block pre {
+  margin: 0;
+  padding: 14px;
+  overflow-x: auto;
+  background: var(--bg);
+  font: 13px/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  tab-size: 2;
+}
+.code-block code {
+  font: inherit;
+}
+.code-keyword {
+  color: var(--accent);
+  font-weight: 600;
+}
+.code-string {
+  color: #1c6b3c;
+}
+.code-number {
+  color: #1f5aa8;
+}
+.code-comment {
+  color: var(--muted);
+  font-style: italic;
+}
+
 /* Tags typed with @ stay in the text box, painted behind it */
 .input-wrap {
   position: relative;

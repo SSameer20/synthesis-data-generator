@@ -12,7 +12,8 @@ import { research } from "./research.js";
 import type { Dataset } from "./schema.js";
 import { readSqlTables, type DrawnTable } from "./sql-tables.js";
 import { createEntry } from "./timeline.js";
-import { createVersion, readLatestSchema } from "./storage.js";
+import { writeSql } from "./sql-query.js";
+import { createVersion, readLatestSchema, readSchema } from "./storage.js";
 
 const BATCH_ROWS = 1000;
 /** Large tables use larger batches: a part per 1000 rows would mean thousands of graph steps, files and log lines. */
@@ -64,6 +65,12 @@ const State = Annotation.Root({
   results: Annotation<BatchResult[]>({ reducer: (a, b) => a.concat(b), default: () => [] }),
   merged: Annotation<MergeResult[]>,
 });
+
+/** Tables as text for the SQL writer. */
+const describeTables = (tables: { name: string; columns: (DrawnTable["columns"][number] & { allowedValues?: string[] | null })[] }[]) =>
+  tables
+    .map((t) => `${t.name}(\n${t.columns.map((c) => `  ${c.name} ${c.type}${c.primaryKey ? " primary key" : ""}${c.references ? ` references ${c.references}` : ""}${c.allowedValues?.length ? ` one of: ${c.allowedValues.slice(0, 20).join(", ")}` : ""}`).join("\n")}\n)`)
+    .join("\n");
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -257,7 +264,7 @@ export async function runPipeline(
   { project, prompt, files = [], runId = "", version, otherProjects }: RunInput,
   ask: AskLlm = askModel,
   { onStep = () => {}, onLog }: RunEvents = {},
-): Promise<{ question: string; questions: Question[] } | { reply: string; diagram?: string; records?: Records[] } | { result: RunResult; diagram?: string }> {
+): Promise<{ question: string; questions: Question[] } | { reply: string; diagram?: string; records?: Records[]; sql?: string } | { result: RunResult; diagram?: string }> {
   const log = createLog(project, runId, onLog);
   log("orchestrator", "Run started", { project });
   for (const file of files) log("orchestrator", "Attachment read", { tool: "extract_file", params: file });
@@ -312,10 +319,26 @@ export async function runPipeline(
       const text = describeRecords(project, found, query.random);
       log("orchestrator", text, { tool: "read_records", params: { ...query, version: found.version, rows: found.tables.map((t) => `${t.table}: ${t.rows.length}/${t.matched}`) }, durationMs: Date.now() - started });
       // The request is answered: it no longer stays open for the next message.
-      const updated = await remember([{ role: "user", text: request.slice(0, MAX_REMEMBERED) }, { role: "assistant", text }], { openRequests: [] }, { version: found.version ?? undefined, tables: found.tables.filter((t) => t.rows.length).map((t) => t.table) });
+      const updated = await remember([{ role: "user", text: request.slice(0, MAX_REMEMBERED) }, { role: "assistant", text }], { openRequests: [], questionsAsked: 0 }, { version: found.version ?? undefined, tables: found.tables.filter((t) => t.rows.length).map((t) => t.table) });
       log("orchestrator", "Run finished", { reply: text });
       compactMemory(updated);
       return { reply: text, records: found.tables.filter((t) => t.rows.length) };
+    }
+    if (state.intake.intent === "sql") {
+      // Only written, never run. A schema attached or proposed but not created yet works too.
+      const dataset = (version && (await readSchema(project, version).catch(() => undefined))) || current;
+      const attached = readSqlTables(state.prompt);
+      const drawn = attached.tables.length || dataset ? attached : readSqlTables([request, conversation.design].join("\n"));
+      const tables: DrawnTable[] = drawn.tables.length ? drawn.tables : dataset?.tables ?? readErTables(cleanMermaid(conversation.design, "er") ?? "");
+      const earlier = conversation.messages.slice(-2).map((m) => `${m.role}: ${m.text}`).join("\n");
+      const answer = tables.length
+        ? await writeSql(withLog(ask, log, "sql"), describeTables(tables), tables.map((t) => t.name), `${earlier && `Earlier messages, only to understand words such as "that":\n${earlier}\n\nWrite the SQL for:\n`}${drawn.tables.length ? drawn.rest : request}`)
+        : { sql: "", explanation: "There are no tables yet. Describe the tables you need, or attach a .sql file, and I can write the query." };
+      const text = [answer.explanation, answer.sql].filter(Boolean).join("\n");
+      const updated = await remember([{ role: "user", text: attached.rest.slice(0, MAX_REMEMBERED) }, { role: "assistant", text }], { openRequests: [], questionsAsked: 0, design: attached.sql || conversation.design }, { tables: tables.map((t) => t.name).filter((t) => new RegExp(`\\b${t}\\b`, "i").test(answer.sql)) });
+      log("orchestrator", "Run finished", { reply: text });
+      compactMemory(updated);
+      return { reply: answer.explanation, ...(answer.sql && { sql: answer.sql }) };
     }
     if (reply) {
       const { intent } = state.intake;

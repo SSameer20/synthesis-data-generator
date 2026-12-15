@@ -4,6 +4,7 @@ import { cleanMermaid, type DiagramKind } from "./diagram.js";
 import type { AskLlm } from "./llm.js";
 import { recordQuerySchema } from "./records.js";
 import type { Dataset } from "./schema.js";
+import { asksForSql, isSqlOrRowsUnclear, pickedSqlOrRows, SQL_OR_ROWS } from "./sql-query.js";
 import { readSqlTables } from "./sql-tables.js";
 import { describeTimeline } from "./timeline.js";
 
@@ -21,7 +22,7 @@ const questionSchema = z.object({
 export type Question = z.infer<typeof questionSchema>;
 
 const replySchema = z.object({
-  intent: z.enum(["create", "query", "show_schema", "propose", "architecture", "chat"]),
+  intent: z.enum(["create", "query", "sql", "show_schema", "propose", "architecture", "chat"]),
   request: z.string().describe("The rewritten request"),
   questions: z.array(questionSchema).describe("Clarifying questions, usually none"),
   reply: z.string().nullable().describe("Answer to a message that asks for no data, or null"),
@@ -44,6 +45,7 @@ const CAN_ASK = new Set<Intake["intent"]>(["create", "propose"]);
 /** Intents that never generate data, with a reply in case the model leaves it out. */
 const DEFAULT_REPLIES = {
   query: "Here are the records.",
+  sql: "Here is the SQL query.",
   show_schema: "Here is the schema.",
   propose: "Here is a proposed schema.",
   architecture: "Here is the architecture.",
@@ -54,6 +56,7 @@ const SYSTEM = `You prepare requests for a synthetic data generator.
 First pick the intent of the latest message. Judge what the user wants to end up with, not their exact words, spelling or grammar:
 - create: new or changed data, or an answer to a question about that. Only when the user wants rows generated, added or changed.
 - query: to see, fetch, list, pick or sample rows that already exist ("give me 2 random records", "show 5 users", "I need 2 records from both tables", "users from Texas"). Needs existing tables. Never generates data: a request for "N records" when tables exist and nothing says generate, create, add or new is query. Fill query: tables (empty = all; "both tables" = all), limit, random, filters, version. Do not ask which table: read all tables when unclear.
+- sql: the user wants the text of a SQL query or statement to run themselves, not its result ("write a sql query to get the top 1 record", "how do I join both tables in SQL?", "select statement for active users"). The words SQL, or "write a query", decide this even when the message also says get, top or records. Another step writes the SQL: leave reply null and query null.
 - show_schema: to see, understand or get an explanation of the existing tables, or of tables in an attached file, as a whole, their design or how they relate. "What is the schema design?" means this project's schema, not a definition.
 - propose: a new design or a change to look at first, without data. Always draw the full design, unchanged tables included.
 - architecture: how the app or system behind the data works, its parts or flow.
@@ -128,7 +131,14 @@ export async function intake(ask: AskLlm, conversation: Conversation, openReques
   const asked = asksForDiagram(openRequests.at(-1)!);
   const known = current || conversation.design || readSqlTables(openRequests.join("\n")).tables.length;
   if (asked && known && (["chat", "query", "create"].includes(reply.intent) || isPlainDiagramRequest(openRequests.at(-1)!))) Object.assign(reply, { intent: "show_schema", diagramKind: asked, request: "", tables: [], removed: [] });
-  const questions = CAN_ASK.has(reply.intent) && conversation.questionsAsked < MAX_QUESTIONS ? cleanQuestions(reply.questions) : [];
+  // The same for "write a sql query to get the top record": they read the rows instead of writing the query.
+  const message = openRequests.at(-1)!;
+  const picked = pickedSqlOrRows(message);
+  if (picked) reply.intent = picked;
+  else if (asksForSql(message) && (known || reply.intent !== "create")) reply.intent = "sql";
+  if (reply.intent === "sql" || reply.intent === "query") Object.assign(reply, { request: "", tables: [], removed: [], diagramKind: null, mermaid: null });
+  const unclear = !picked && known && (reply.intent === "sql" || reply.intent === "query") && conversation.questionsAsked < MAX_QUESTIONS && isSqlOrRowsUnclear(message);
+  const questions = unclear ? [SQL_OR_ROWS] : CAN_ASK.has(reply.intent) && conversation.questionsAsked < MAX_QUESTIONS ? cleanQuestions(reply.questions) : [];
   return {
     ...reply,
     questions,

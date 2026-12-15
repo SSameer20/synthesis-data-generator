@@ -72,7 +72,7 @@ const dataset: Dataset = {
 
 const plainIntake: Intake = { intent: "create", request: "rewritten", questions: [], reply: null, showDiagram: false, diagramKind: null, mermaid: null, tables: [], removed: [], query: null };
 
-function fakeLlm(overrides: { allowed?: boolean; failText?: boolean; intake?: Partial<Intake>; datasets?: Dataset[] } = {}) {
+function fakeLlm(overrides: { sql?: string[]; allowed?: boolean; failText?: boolean; intake?: Partial<Intake>; datasets?: Dataset[] } = {}) {
   let calls = 0;
   const inputs: string[] = [];
   const ask: AskLlm = async (schema, system, user) => {
@@ -81,6 +81,7 @@ function fakeLlm(overrides: { allowed?: boolean; failText?: boolean; intake?: Pa
     if (system.startsWith("Summarize")) return schema.parse({ summary: "short summary" });
     if (system.startsWith("You draw Mermaid")) return schema.parse({ mermaid: system.includes("data flow diagram") ? 'flowchart LR\n  u["User"] -->|"signup"| p(("Register"))' : "not mermaid" });
     if (system.startsWith("Name the folder")) return schema.parse({ name: "Test Dataset!" });
+    if (system.startsWith("You write SQL")) return schema.parse({ sql: overrides.sql?.shift() ?? "", explanation: "Returns one row." });
     if (system.startsWith("You prepare")) return schema.parse({ ...plainIntake, ...overrides.intake });
     if (user.includes("<request>")) return schema.parse({ allowed: overrides.allowed ?? true, reason: "test" });
     if (!user.startsWith("Table ")) return schema.parse(overrides.datasets?.shift() ?? dataset);
@@ -602,4 +603,46 @@ test("a tagged version (@project-v1) is where records are read from", async () =
   assert.ok("records" in latest && "records" in tagged);
   assert.deepEqual([latest.records![0].rows, tagged.records![0].rows], [[["2"], ["3"]], [["1"]]]);
   assert.match(tagged.reply, /versioned-records v1/);
+});
+
+test("sql: wording decides between the query and the rows", async () => {
+  const { asksForSql, breakLines, isSqlOrRowsUnclear, findSqlProblems } = await import("../src/pipeline/sql-query.js");
+  for (const m of ["@bank-user-accounts-dataset\nwrite a sql query to get a top 1 records", "just need sql query", "give me the SQL", "write a query for the top 5 users", "sql query to join both tables", "how do I count users in SQL?", "SELECT statement for active users"]) assert.ok(asksForSql(m), m);
+  for (const m of ["show 5 users", "create a table of sql queries", "generate sql database with users", "query the users", "connect to SQL Server", "add a sql_query column", 'create it\n\nAttached file "a.sql":\nwrite a sql query']) assert.ok(!asksForSql(m), m);
+  assert.ok(isSqlOrRowsUnclear("top 1 records query"));
+  for (const m of ["query the users table", "write a sql query", "show 5 users"]) assert.ok(!isSqlOrRowsUnclear(m), m);
+
+  const tables = ["user", "account"];
+  for (const ok of ['SELECT * FROM "user" LIMIT 1;', "WITH top AS (SELECT * FROM account), b AS (SELECT 1) SELECT EXTRACT(year FROM created_at) FROM top JOIN b ON true;", "SELECT 'from nowhere' FROM public.account -- from x", "SELECT * FROM generate_series(1, 5)"]) assert.deepEqual(findSqlProblems(ok, tables), [], ok);
+  assert.match(findSqlProblems("SELECT * FROM user;", tables)[0], /quotes/);
+  assert.equal(
+    breakLines("SELECT c.city, (SELECT 1 FROM b) x FROM orders o LEFT JOIN customers c ON true WHERE c.city = 'a from b' GROUP BY c.city;"),
+    "SELECT c.city, (SELECT 1 FROM b) x\nFROM orders o\nLEFT JOIN customers c ON true\nWHERE c.city = 'a from b'\nGROUP BY c.city;",
+  );
+  assert.match(findSqlProblems("SELECT * FROM account JOIN users ON true", tables)[0], /no table users/);
+});
+
+test("sql: writes a checked query, never reads rows, and asks when unclear", async () => {
+  const { readConversation } = await import("../src/pipeline/conversation.js");
+  const project = await createProject("sql-bank");
+  const none = await pipeline.runPipeline({ project, prompt: "write a sql query for the top user" }, fakeLlm({ intake: { intent: "query" } }).ask);
+  assert.ok("reply" in none && !none.sql && /no tables yet/.test(none.reply));
+  await createVersion({ tables: [{ name: "user", description: "", rows: 1, columns: [col("id", "integer", { primaryKey: true })] }] }, project);
+
+  // The model picks the wrong intent, then a table that does not exist.
+  const llm = fakeLlm({ intake: { intent: "query" }, sql: ["SELECT * FROM users;", '```sql\nSELECT * FROM "user" LIMIT 1;\n```'] });
+  const answer = await pipeline.runPipeline({ project, prompt: "write a sql query to get a top 1 records" }, llm.ask);
+  assert.deepEqual(answer, { reply: "Returns one row.", sql: 'SELECT * FROM "user" LIMIT 1;' });
+  assert.ok(llm.inputs.some((i) => i.includes("There is no table users")));
+  const memory = await readConversation(project);
+  assert.deepEqual([memory.openRequests, memory.timeline.at(-1)!.tables], [[], ["user"]]);
+
+  const unclear = fakeLlm({ intake: { intent: "query" }, sql: ['SELECT * FROM "user";'] });
+  const asked = await pipeline.runPipeline({ project, prompt: "top 1 records query" }, unclear.ask);
+  assert.ok("questions" in asked);
+  assert.deepEqual(asked.questions[0].options, ["SQL query", "Actual rows"]);
+  const picked = await pipeline.runPipeline({ project, prompt: "SQL query" }, unclear.ask);
+  assert.ok("reply" in picked && picked.sql && !picked.records);
+  assert.equal((await readConversation(project)).questionsAsked, 0);
+  await assert.rejects(pipeline.runPipeline({ project, prompt: "give me the sql" }, fakeLlm({ sql: ["SELECT * FROM a", "SELECT * FROM b"] }).ask), /could not write a query/);
 });

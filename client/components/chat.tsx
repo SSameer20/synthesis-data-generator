@@ -7,6 +7,7 @@ import { useI18n } from "@/lib/i18n";
 import { CHAT_TEXT, textFormat } from "@/lib/language";
 import { Link } from "@/lib/navigation";
 import { useShell } from "./app-shell";
+import { CodeBlock } from "./code-block";
 import { Composer } from "./composer";
 import { Diagram } from "./diagram";
 import { Icon, Logo } from "./icons";
@@ -132,7 +133,7 @@ function Reply({ message, onDecide }: { message: AssistantMessage; onDecide?: ()
       <div className="reply-body">
         <div aria-live="polite" lang={language} dir={t.dir}>
           {status === "running" && <p className="working"><span className="spinner" />{t.steps[message.step]}</p>}
-          {message.text && <p {...textFormat(message.text)} className={failed ? "error-text" : ""}><InlineCode text={message.text} /></p>}
+          {message.text && <ReplyText text={message.text} failed={failed} />}
           {result && <p>{status === "partial" ? <>{t.partial} <bdi dir="ltr"><InlineCode text={result.errors[0]} /></bdi></> : <InlineCode text={t.created(`${project} ${result.version}`)} />}</p>}
         </div>
         {result && (
@@ -146,6 +147,7 @@ function Reply({ message, onDecide }: { message: AssistantMessage; onDecide?: ()
             ))}
           </ul>
         )}
+        {message.sql && <CodeBlock code={message.sql} language="sql" />}
         {message.diagram && <div className="reply-diagram" dir="ltr"><Diagram code={message.diagram} /></div>}
         {message.records?.map((r) => (
           <div className="records" key={r.table}>
@@ -176,6 +178,17 @@ function Reply({ message, onDecide }: { message: AssistantMessage; onDecide?: ()
         <time className="muted" dir="auto" dateTime={message.time}>{time(message.finishedAt ?? message.time)}</time>
       </div>
     </article>
+  );
+}
+
+/** Code between ``` fences becomes a code block. */
+function ReplyText({ text, failed }: { text: string; failed: boolean }) {
+  // Two capture groups: text, language, code, text and so on.
+  const parts = text.split(/```(\w*)[^\S\n]*\n([\s\S]*?)```/);
+  return parts.map((part, i) =>
+    i % 3 === 2 ? <CodeBlock key={i} code={part.trimEnd()} language={parts[i - 1]} />
+    : i % 3 === 0 && part.trim() ? <p key={i} {...textFormat(part)} className={failed ? "error-text" : ""}><InlineCode text={parts.length > 1 ? part.trim() : part} /></p>
+    : null,
   );
 }
 

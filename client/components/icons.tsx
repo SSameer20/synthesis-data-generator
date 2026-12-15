@@ -1,5 +1,7 @@
 const PATHS = {
   plus: "M8 3v10M3 8h10",
+  check: "M3 8.5l3.2 3.2L13 5",
+  copy: "M5.5 5.5h8v8h-8zM3.5 10.5h-1v-8h8v1",
   chat: "M2.5 3h11v8H7l-3 2.5V11H2.5z",
   data: "M2 12.5v-9h4l1.5 2H14v7z",
   settings: "M2 5h6M12 5h2M2 11h2M8 11h6M10 3v4M6 9v4",

@@ -72,6 +72,8 @@ export interface AssistantMessage {
   diagram?: string;
   /** With a query: rows read from the generated files, shown as tables. */
   records?: Records[];
+  /** A SQL query the user asked for. Written for them, never run. */
+  sql?: string;
   activity: Activity[];
 }
 
@@ -272,7 +274,7 @@ async function run(conversation: Conversation, reply: AssistantMessage, prompt: 
       },
     });
     if ("questions" in result) outcome = { status: "needs_input", text: result.question, questions: result.questions };
-    else if ("reply" in result) outcome = { status: "replied", text: result.reply, diagram: result.diagram, ...(result.records?.length && { records: result.records }) };
+    else if ("reply" in result) outcome = { status: "replied", text: result.reply, diagram: result.diagram, ...(result.records?.length && { records: result.records }), ...(result.sql && { sql: result.sql }) };
     else outcome = { status: result.result.errors.length ? "partial" : "done", result: result.result, diagram: result.diagram };
   } catch (error) {
     if (!(error instanceof RejectedError)) console.error(`Run ${reply.id} failed`, error);
