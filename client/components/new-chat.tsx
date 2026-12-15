@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import { useEffect, useRef, useState } from "react";
 import { getSettings, sendMessage } from "@/lib/api";
 import { DOMAINS } from "@/lib/domains";
@@ -24,24 +25,20 @@ export function NewChat() {
     <section className="chat new">
       <div className="chat-scroll">
         <div className="hero">
-          <h1>{tr("Generate realistic test data")}</h1>
-          <p>{tr("Describe your tables and row counts, or start from a template. Type @ to reference a project or an export job.")}</p>
+          <h1>{tr("Generate domain specific data")}</h1>
+          <p>{tr("Pick a domain to start, or describe your own dataset.")}</p>
           {!ready && (
             <p className="setup-notice" role="status">
               {rich("No AI model is set up yet. {link} to start.", { link: <Link href="/settings">{tr("Add a key or a local model")}</Link> })}
             </p>
           )}
           <div className="domain-cards">
-            {Object.entries(DOMAINS).map(([id, { name, title, starters }]) => (
+            {Object.entries(DOMAINS).map(([id, { name, title, image, prompt }]) => (
               <section key={id} className={`domain-card domain-${id}`} aria-labelledby={`domain-${id}`}>
-                <p className="domain-label">{tr(name)}</p>
-                {/* The button covers the whole card; the templates below lie above it. */}
-                <h2 id={`domain-${id}`}><button title={tr(starters[0].prompt)} onClick={() => composer.current?.setText(tr(starters[0].prompt))}>{tr(title)}</button></h2>
-                <div className="domain-more">
-                  {starters.map((s) => (
-                    <button key={s.label} title={tr(s.prompt)} onClick={() => composer.current?.setText(tr(s.prompt))}>{tr(s.label)}</button>
-                  ))}
-                </div>
+                <Image src={image} alt="" sizes="300px" loading="eager" />
+                {/* The button covers the whole card. */}
+                <h2 id={`domain-${id}`}><button title={tr(prompt)} onClick={() => composer.current?.setText(tr(prompt))}>{tr(name)}</button></h2>
+                <p>{tr(title)}</p>
               </section>
             ))}
           </div>
