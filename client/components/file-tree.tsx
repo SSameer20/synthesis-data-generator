@@ -47,17 +47,17 @@ function Folder({ node, selected, onRename, onDelete, onExport }: Props & { node
         {href ? (
           <>
             <button className="tree-toggle" aria-expanded={open} aria-label={tr(open ? "Close {name}" : "Open {name}", { name: node.name })} onClick={() => setOpen(!open)}>
-              <svg className="chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="m6 4 4 4-4 4" /></svg>
+              <Icon name="chevron" className="chevron" />
             </button>
             <Link className={`tree-item with-toggle ${active ? "active" : ""}`} aria-current={active ? "page" : undefined} href={href} onClick={() => setOpen(true)}>
-              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 12.5v-9h4l1.5 2H14v7z" /></svg>
+              <Icon name="data" />
               <span dir="ltr">{node.name}</span>
             </Link>
           </>
         ) : (
           <button className="tree-item" aria-expanded={open} onClick={() => setOpen(!open)}>
-            <svg className="chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="m6 4 4 4-4 4" /></svg>
-            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 12.5v-9h4l1.5 2H14v7z" /></svg>
+            <Icon name="chevron" className="chevron" />
+            <Icon name="data" />
             <span dir="ltr">{node.name}</span>
           </button>
         )}
@@ -83,9 +83,7 @@ function File({ node, selected }: Props & { node: FileNode }) {
   const active = node.path === selected;
   return (
     <Link className={`tree-item file ${active ? "active" : ""}`} aria-current={active ? "page" : undefined} href={filePage(node.path)}>
-      <svg viewBox="0 0 16 16" aria-hidden="true">
-        {node.name.endsWith(".csv") ? <path d="M2 3h12v10H2zM2 6.5h12M2 10h12M6.5 3v10" /> : <path d="M4 2h5l3 3v9H4zM9 2v3h3" />}
-      </svg>
+      <Icon name={node.name.endsWith(".csv") ? "table" : "file"} />
       <span dir="ltr">{node.name}</span>
     </Link>
   );

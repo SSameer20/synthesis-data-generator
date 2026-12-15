@@ -34,7 +34,7 @@ export function NewChat() {
           )}
           <div className="domain-cards">
             {Object.entries(DOMAINS).map(([id, { name, title, image, prompt }]) => (
-              <section key={id} className={`domain-card domain-${id}`} aria-labelledby={`domain-${id}`}>
+              <section key={id} className="domain-card" aria-labelledby={`domain-${id}`}>
                 <Image src={image} alt="" sizes="300px" loading="eager" />
                 {/* The button covers the whole card. */}
                 <h2 id={`domain-${id}`}><button title={tr(prompt)} onClick={() => composer.current?.setText(tr(prompt))}>{tr(name)}</button></h2>

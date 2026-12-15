@@ -32,7 +32,7 @@ const STEPS: Record<string, Text> = {
 };
 
 const STATUS: Record<ExportJob["status"], { label: Text; badge: string }> = {
-  running: { label: "Running", badge: "violet" },
+  running: { label: "Running", badge: "blue" },
   done: { label: "Done", badge: "green" },
   partial: { label: "Done with issues", badge: "amber" },
   failed: { label: "Failed", badge: "red" },
@@ -40,8 +40,8 @@ const STATUS: Record<ExportJob["status"], { label: Text; badge: string }> = {
 
 const TABLE_STATUS: Record<ExportTable["status"], { label: Text; badge: string }> = {
   waiting: { label: "Waiting", badge: "grey" },
-  loading: { label: "Loading", badge: "violet" },
-  loaded: { label: "Loaded", badge: "violet" },
+  loading: { label: "Loading", badge: "blue" },
+  loaded: { label: "Loaded", badge: "accent" },
   checked: { label: "Matches", badge: "green" },
   mismatch: { label: "Mismatch", badge: "amber" },
   failed: { label: "Failed", badge: "red" },
@@ -174,6 +174,7 @@ export function ExportView({ id }: { id: string }) {
       {job.tables.length > 0 && (
         <section className="export-section">
           <h2>{tr("Tables")}</h2>
+          <div className="table-scroll" tabIndex={0} role="region" aria-label={tr("Tables")}>
           <table className="export-tables">
             <thead>
               <tr><th>{tr("Table")}</th><th>{tr("Schema")}</th><th className="num">{tr("Source rows")}</th><th className="num">{tr("Loaded")}</th><th className="num">{tr("In target")}</th><th>{tr("Check")}</th></tr>
@@ -191,6 +192,7 @@ export function ExportView({ id }: { id: string }) {
               ))}
             </tbody>
           </table>
+          </div>
         </section>
       )}
 

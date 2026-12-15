@@ -11,7 +11,7 @@ import { InsightCards } from "./insight-cards";
 import { DownloadMenu } from "./download-menu";
 import { MenuButton } from "./menu-button";
 
-const EXPORT_STATUS = { running: "violet", done: "green", partial: "amber", failed: "red" } as const;
+const EXPORT_STATUS = { running: "blue", done: "green", partial: "amber", failed: "red" } as const;
 
 const EXPORT_LABEL = { running: "Running", done: "Done", partial: "With issues", failed: "Failed" } as const;
 
@@ -91,7 +91,7 @@ export function ProjectView({ name }: { name: string }) {
 
   return (
     <section className="page project">
-      <BackLink href="/" label={tr("Home")} />
+      <BackLink href="/new" label={tr("New chat")} />
       <header className="project-head">
         <div>
           <p className="crumbs">{tr("Project")}</p>

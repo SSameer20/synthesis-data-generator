@@ -17,7 +17,6 @@ export const ARABIC = {
   "Loading…": "جارٍ التحميل…",
   Name: "الاسم",
   Show: "عرض",
-  Home: "الرئيسية",
   "Rename {name}": "إعادة تسمية {name}",
   "Delete {name}": "حذف {name}",
   "Remove {name}": "إزالة {name}",
@@ -52,9 +51,18 @@ export const ARABIC = {
   "Split for retry": "مقسّمة لإعادة المحاولة",
   Latest: "الأحدث",
 
+  // Landing page
+  "Open the app": "افتح التطبيق",
+  "Realistic test data from a short description": "بيانات اختبار واقعية من وصف قصير",
+  "Say what you need or add your schema. Synthesis creates related tables you can check, download as CSV or export to your database.": "صف ما تحتاجه أو أضف مخططك. ينشئ Synthesis جداول مترابطة يمكنك مراجعتها أو تنزيلها بصيغة CSV أو تصديرها إلى قاعدة بياناتك.",
+  "Generate data": "ولّد البيانات",
+  "Set up a model": "إعداد نموذج",
+  "Example: a request and the two related tables it creates": "مثال: طلب والجدولان المترابطان الناتجان عنه",
+  "Online shop with customers and their orders": "متجر إلكتروني فيه عملاء وطلباتهم",
+
   // Sidebar
   "Skip to content": "انتقل إلى المحتوى",
-  "Synthesis, new chat": "Synthesis، محادثة جديدة",
+  "Synthesis, home page": "Synthesis، الصفحة الرئيسية",
   "Open sidebar": "فتح الشريط الجانبي",
   "Collapse sidebar": "طي الشريط الجانبي",
   "New chat": "محادثة جديدة",
@@ -426,6 +434,8 @@ export const ARABIC = {
   "Used by {projects}": "يستخدمه {projects}",
   "Not used yet": "غير مستخدم بعد",
   "schema source: {names}": "مصدر المخطط: {names}",
+  "Remove connection": "إزالة الاتصال",
+  '"{name}" will be removed from the saved servers. The databases on it stay.': "سيُزال «{name}» من الخوادم المحفوظة. تبقى قواعد البيانات الموجودة عليه.",
   "Used by a project": "مستخدم في مشروع",
   "A connection with this name already exists.": "يوجد اتصال بهذا الاسم بالفعل.",
 

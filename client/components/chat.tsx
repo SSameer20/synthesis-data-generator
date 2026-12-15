@@ -195,7 +195,7 @@ function ReplyText({ text, failed }: { text: string; failed: boolean }) {
 function ActivityRow({ activity: a }: { activity: Activity }) {
   return (
     <li>
-      <span className={`badge ${a.error ? "red" : a.tool ? "green" : "violet"}`}>{a.tool ?? "llm"}</span>
+      <span className={`badge ${a.error ? "red" : a.tool ? "green" : "accent"}`}>{a.tool ?? "llm"}</span>
       <span className="activity-text">
         {a.event} <span className="muted">by {a.agent}</span>
         {a.params && <code>{JSON.stringify(a.params)}</code>}

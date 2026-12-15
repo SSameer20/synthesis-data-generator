@@ -157,14 +157,14 @@ export function AppShell({ children }: { children: ReactNode }) {
       const { id } = deleting.chat;
       await deleteConversation(id);
       drafts.current.delete(id);
-      if (pathname === `/${id}`) router.replace("/");
+      if (pathname === `/${id}`) router.replace("/new");
     } else {
       const { project } = deleting;
       await deleteProject(project);
       for (const draft of drafts.current.values()) if (draft.project === project) draft.project = draft.version = undefined;
       setRenames(renames + 1);
       const page = projectPage(project);
-      if (selected === project || selected?.startsWith(`${project}/`) || pathname === page || pathname.startsWith(`${page}/`)) router.replace("/");
+      if (selected === project || selected?.startsWith(`${project}/`) || pathname === page || pathname.startsWith(`${page}/`)) router.replace("/new");
     }
     setDeleting(null);
     void refresh();
@@ -185,12 +185,12 @@ export function AppShell({ children }: { children: ReactNode }) {
         <a className="skip-link" href="#main">{tr("Skip to content")}</a>
         <aside className="sidebar">
           <div className="brand">
-            <Link href="/" aria-label={tr("Synthesis, new chat")}><span className="brand-mark"><Logo /></span><span className="label">Synthesis</span></Link>
+            <Link href="/" aria-label={tr("Synthesis, home page")}><span className="brand-mark"><Logo /></span><span className="label">Synthesis</span></Link>
             <button className="icon-button" aria-label={tr(collapsed ? "Open sidebar" : "Collapse sidebar")} aria-expanded={!collapsed} onClick={() => setCollapsed(!collapsed)}>
               <Icon name="panel" />
             </button>
           </div>
-          <Link href="/" className="new-chat" title={tr("New chat")}><span className="label">{tr("New chat")}</span><Icon name="plus" /></Link>
+          <Link href="/new" className="new-chat" aria-current={pathname === "/new" ? "page" : undefined} title={tr("New chat")}><span className="label">{tr("New chat")}</span><Icon name="plus" /></Link>
 
           <nav className="sections" aria-label={tr("Main")}>
             {error && <p className="hint error-text label">{msg(error)}</p>}

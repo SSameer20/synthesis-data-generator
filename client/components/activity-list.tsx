@@ -23,7 +23,7 @@ export function ActivityList({ activity, open, logHref, durationMs }: { activity
       <ol dir="ltr">
         {activity.map((a, i) => (
           <li key={i}>
-            <span className={`badge ${a.error ? "red" : a.tool ? (a.agent === "sql" ? "amber" : "green") : "violet"}`}>{a.tool ?? "llm"}</span>
+            <span className={`badge ${a.error ? "red" : a.tool ? (a.agent === "sql" ? "amber" : "green") : "accent"}`}>{a.tool ?? "llm"}</span>
             <span className="activity-text">
               {a.event} <span className="muted">by {AGENTS[a.agent] ?? a.agent}</span>
               {a.params && <code>{JSON.stringify(a.params)}</code>}

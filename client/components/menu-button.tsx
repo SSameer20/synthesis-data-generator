@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { Icon } from "./icons";
 
 export interface MenuItem {
   label: string;
@@ -29,7 +30,7 @@ export function MenuButton({ label, items }: { label: string; items: MenuItem[] 
   return (
     <div className="menu" ref={root}>
       <button type="button" className="icon-button menu-trigger" aria-label={label} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="3.5" cy="8" r="1.3" /><circle cx="8" cy="8" r="1.3" /><circle cx="12.5" cy="8" r="1.3" /></svg>
+        <Icon name="more" />
       </button>
       {open && (
         <ul className="menu-list" role="menu">

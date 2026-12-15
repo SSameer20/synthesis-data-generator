@@ -8,7 +8,7 @@ import type { Text } from "@/lib/translate";
 
 const STATUS: Record<BatchInfo["status"], { label: Text; badge: string }> = {
   queued: { label: "Queued", badge: "grey" },
-  running: { label: "Running", badge: "violet" },
+  running: { label: "Running", badge: "blue" },
   done: { label: "Done", badge: "green" },
   failed: { label: "Failed", badge: "red" },
   split: { label: "Split for retry", badge: "amber" },

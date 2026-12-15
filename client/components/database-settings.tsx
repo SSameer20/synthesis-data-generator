@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { addConnection, errorMessage, getTargets, removeConnection, renameConnection, type Dialect, type Targets } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
+import { ConfirmDialog } from "./confirm-dialog";
 import { Icon } from "./icons";
 import { RenameDialog } from "./rename-dialog";
 
@@ -22,6 +23,7 @@ export function DatabaseSettings() {
   const [url, setUrl] = useState("");
   const [saving, setSaving] = useState(false);
   const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null);
+  const [removing, setRemoving] = useState<{ id: string; name: string } | null>(null);
   const [notice, setNotice] = useState({ text: "", error: false });
 
   const load = () => getTargets().then(setTargets, (e) => setNotice({ text: errorMessage(e), error: true }));
@@ -46,13 +48,10 @@ export function DatabaseSettings() {
   }
 
   async function remove(id: string) {
+    await removeConnection(id);
+    setRemoving(null);
     setNotice({ text: "", error: false });
-    try {
-      await removeConnection(id);
-      await load();
-    } catch (e) {
-      setNotice({ text: errorMessage(e), error: true });
-    }
+    await load();
   }
 
   return (
@@ -100,7 +99,7 @@ export function DatabaseSettings() {
           {targets.connections.map((c) => (
             <li key={c.id}>
               <strong className="connection-title">{c.name}</strong>
-              <span className="badge violet">{TYPES[c.dialect].name}</span>
+              <span className="badge accent">{TYPES[c.dialect].name}</span>
               <code className="secret" aria-label={tr("Connection string hidden")}>••••••••••••</code>
               <span className="muted used-by" title={c.projects.join(", ")}>{c.projects.length ? tr("Used by {projects}", { projects: c.projects.join(", ") }) : tr("Not used yet")}{c.sources.length > 0 && ` · ${tr("schema source: {names}", { names: c.sources.join(", ") })}`}</span>
               <button type="button" className="icon-button" aria-label={tr("Rename {name}", { name: c.name })} title={tr("Rename")} onClick={() => setRenaming({ id: c.id, name: c.name })}>
@@ -112,7 +111,7 @@ export function DatabaseSettings() {
                 aria-label={tr("Remove {name}", { name: c.name })}
                 title={tr(c.projects.length ? "Used by a project" : "Remove")}
                 disabled={c.projects.length > 0}
-                onClick={() => void remove(c.id)}
+                onClick={() => setRemoving({ id: c.id, name: c.name })}
               >
                 <Icon name="trash" />
               </button>
@@ -121,6 +120,15 @@ export function DatabaseSettings() {
         </ul>
       )}
       <p role="status" className={notice.error ? "error-text" : ""}>{msg(notice.text)}</p>
+      {removing && (
+        <ConfirmDialog
+          title={tr("Remove connection")}
+          message={tr('"{name}" will be removed from the saved servers. The databases on it stay.', { name: removing.name })}
+          action={tr("Remove")}
+          onConfirm={() => remove(removing.id)}
+          onClose={() => setRemoving(null)}
+        />
+      )}
       {renaming && (
         <RenameDialog
           kind="connection"

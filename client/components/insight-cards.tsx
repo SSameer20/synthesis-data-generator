@@ -41,7 +41,7 @@ export function InsightCards({ project, version }: { project: string; version: s
   const title = tr("{domain} insights", { domain: tr(name) });
   const file = (table: string) => filePage(`${project}/${version}/${table}.csv`);
   return (
-    <section className={`insights domain-${insights.domain}`} aria-label={title}>
+    <section className="insights" aria-label={title}>
       <header className="insights-head">
         <span className="domain-icon"><Icon name={icon} /></span>
         <h2>{title}</h2>

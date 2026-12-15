@@ -11,7 +11,7 @@ import { Link } from "@/lib/navigation";
 const POLL_MS = 2000;
 
 const STATUS: Record<ExportSummary["status"], { label: Text; badge: string }> = {
-  running: { label: "Running", badge: "violet" },
+  running: { label: "Running", badge: "blue" },
   done: { label: "Done", badge: "green" },
   partial: { label: "With issues", badge: "amber" },
   failed: { label: "Failed", badge: "red" },

@@ -102,7 +102,7 @@ export function ExportDialog({ project, version, onClose }: Props) {
 
       {targets && !editing && current && (
         <div className="target-card">
-          <span className="badge violet">{current.dialect ? DIALECTS[current.dialect] : tr("Database")}</span>
+          <span className="badge accent">{current.dialect ? DIALECTS[current.dialect] : tr("Database")}</span>
           <strong className="target-name">{current.connectionName}</strong>
           <code>{current.database}</code>
           <button type="button" className="text-button" onClick={() => setEditing(true)}>{tr("Change")}</button>

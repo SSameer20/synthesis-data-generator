@@ -1,0 +1,2 @@
+- Based on `DESIGN.md` help me redesign the app with current design system so update it and also fix ui/uc issues if available
+- currently our app dont have any landing page. veyr simple hero section lanidng page

@@ -23,9 +23,9 @@ const formatDate = (time: string) =>
 const number = (value: unknown) => (value === undefined ? "—" : Number(value).toLocaleString("en"));
 
 function badgeColor({ event, data }: LogEntry): string {
-  if (data.error || /failed|rejected/i.test(event)) return "red";
+  if (data.error || /failed|rejected/i.test(event.replace(/\b0 failed\b/i, ""))) return "red";
   if (/sent back|clarification|waiting/i.test(event)) return "amber";
-  if (event === "LLM call") return "violet";
+  if (event === "LLM call") return "accent";
   return data.tool || event === "Run finished" ? "green" : "grey";
 }
 

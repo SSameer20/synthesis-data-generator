@@ -1,5 +1,5 @@
-import { NewChat } from "@/components/new-chat";
+import { Landing } from "@/components/landing";
 
-export default function Home() {
-  return <NewChat />;
+export default function LandingPage() {
+  return <Landing />;
 }
