@@ -32,18 +32,11 @@ export function NewChat() {
             </p>
           )}
           <div className="domain-cards">
-            {Object.entries(DOMAINS).map(([id, { name, title, preview, starters }]) => (
+            {Object.entries(DOMAINS).map(([id, { name, title, starters }]) => (
               <section key={id} className={`domain-card domain-${id}`} aria-labelledby={`domain-${id}`}>
                 <p className="domain-label">{tr(name)}</p>
                 {/* The button covers the whole card; the templates below lie above it. */}
                 <h2 id={`domain-${id}`}><button title={tr(starters[0].prompt)} onClick={() => composer.current?.setText(tr(starters[0].prompt))}>{tr(title)}</button></h2>
-                <div className="sheet" dir="ltr" aria-hidden="true">
-                  <span className="sheet-badge" dir="auto">{tr(preview.badge)}</span>
-                  <span className="sheet-file"><Icon name="table" />{preview.file}</span>
-                  {preview.rows.map((row) => (
-                    <span key={row.value} className="sheet-row"><span>{row.value}</span><span className={row.tone}>{row.status}</span></span>
-                  ))}
-                </div>
                 <div className="domain-more">
                   {starters.map((s) => (
                     <button key={s.label} title={tr(s.prompt)} onClick={() => composer.current?.setText(tr(s.prompt))}>{tr(s.label)}</button>
