@@ -149,3 +149,5 @@ export button -> ETL agent (tool loop) -> SQL agent: inspect_target -> plan_sche
 ## Dashboard (`client/`)
 
 `/` new chat with domain cards, `/<conversation-id>` chat, `/files/<path>` CSV, schema or log view, `/project/<name>` project tables, versions and exports (⋯ menu: rename, export, data, delete), `/project/<name>/data/<version>` one version, `/jobs` all exports, `/exports/<id>` an export with its batches, `/settings`. Export buttons on project rows (latest version) and version folders open the target dialog. Sidebar: chats with status marks, recent exports (Jobs), data folder tree. Light theme only. No auth; demo only.
+
+Key names are highlighted in chat texts and export results (`components/inline-code.tsx`): words in backticks (intake writes names that way), names the page knows (its project, tables, files and jobs; other projects and jobs only when the name has a digit, hyphen, space or underscore), and anything shaped like a file, id, snake_case name or version.

@@ -11,6 +11,7 @@ import { CapacityCard } from "./capacity-card";
 import { useRouter } from "next/navigation";
 import { useShell } from "./app-shell";
 import { Icon } from "./icons";
+import { InlineCode, KeyNames } from "./inline-code";
 import { RenameDialog } from "./rename-dialog";
 
 const POLL_MS = 1000;
@@ -118,6 +119,7 @@ export function ExportView({ id }: { id: string }) {
   const checks = job.activity.filter((a) => a.tool === "check_source" || a.tool === "quality_check" || a.tool === "add_relationships");
 
   return (
+    <KeyNames names={[job.project, job.name, job.target.database, ...job.tables.map((t) => t.name)]}>
     <section className="page export">
       <BackLink href="/jobs" label="Jobs" />
       <header className="export-head">
@@ -145,7 +147,7 @@ export function ExportView({ id }: { id: string }) {
         {job.error && (
           <div className="failure">
             <strong>Why it failed</strong>
-            <p>{job.error}</p>
+            <p><InlineCode text={job.error} /></p>
           </div>
         )}
         {error && <p className="notice error">{error}</p>}
@@ -196,7 +198,7 @@ export function ExportView({ id }: { id: string }) {
             {checks.map((c, i) => (
               <li key={i} className={c.error ? "bad" : ""}>
                 <span className="check-name">{c.tool === "check_source" ? "Source check" : c.tool === "quality_check" ? "Source vs target" : "Foreign keys"}</span>
-                <span>{c.error ?? c.event}</span>
+                <span><InlineCode text={c.error ?? c.event} /></span>
                 <span className="muted">{c.durationMs !== undefined && formatDuration(c.durationMs)}</span>
               </li>
             ))}
@@ -204,7 +206,7 @@ export function ExportView({ id }: { id: string }) {
           {job.issues.length > 0 ? (
             <div className="export-issues">
               <h3>Issues</h3>
-              <ul>{job.issues.map((issue, i) => <li key={i}>{issue}</li>)}</ul>
+              <ul>{job.issues.map((issue, i) => <li key={i}><InlineCode text={issue} /></li>)}</ul>
             </div>
           ) : !running && job.status === "done" && <p className="all-good">Every table matches the source{leftOut ? `; ${leftOut.toLocaleString("en")} invalid source rows were left out` : ""}.</p>}
         </section>
@@ -218,7 +220,7 @@ export function ExportView({ id }: { id: string }) {
               <li key={i} className={a.error ? "bad" : ""}>
                 <span className={`timeline-dot ${a.agent === "sql" ? "sql" : ""}`} />
                 <span className="timeline-step">{STEP_LABELS[a.tool!] ?? a.tool}<span className="muted"> · {a.agent === "sql" ? "SQL agent" : "ETL agent"}</span></span>
-                <span className="timeline-result">{a.error ?? a.event}</span>
+                <span className="timeline-result"><InlineCode text={a.error ?? a.event} /></span>
                 <span className="muted timeline-time">{a.durationMs !== undefined ? formatDuration(a.durationMs) : ""}</span>
               </li>
             ))}
@@ -258,5 +260,6 @@ export function ExportView({ id }: { id: string }) {
         <time className="muted" dateTime={job.startedAt}>Started {formatTime(job.startedAt)}{job.finishedAt && `, finished ${formatTime(job.finishedAt)}`}</time>
       </footer>
     </section>
+    </KeyNames>
   );
 }

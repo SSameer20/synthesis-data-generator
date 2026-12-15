@@ -9,13 +9,13 @@ import { useShell } from "./app-shell";
 import { Composer } from "./composer";
 import { Diagram } from "./diagram";
 import { Icon, Logo } from "./icons";
-import { InlineCode } from "./inline-code";
+import { chatNames, InlineCode, isDistinct, KeyNames } from "./inline-code";
 import { QuestionPicker } from "./question-picker";
 
 const POLL_MS = 1000;
 
 export function Chat({ id }: { id: string }) {
-  const { refresh, renames } = useShell();
+  const { refresh, renames, projects, jobs } = useShell();
   const [conversation, setConversation] = useState<Conversation | null>(null);
   const [error, setError] = useState("");
   const end = useRef<HTMLDivElement>(null);
@@ -61,7 +61,10 @@ export function Chat({ id }: { id: string }) {
   const decide = () => send({ text: t.decideMessage, attachments: [] });
   const questions = last?.status === "needs_input" ? last.questions ?? [] : [];
 
+  const names = [...(conversation ? chatNames(conversation) : []), ...[...projects, ...jobs.map((j) => j.name)].filter(isDistinct)];
+
   return (
+    <KeyNames names={names}>
     <section className="chat">
       <div className="chat-scroll">
         <div className="messages" dir={t.dir}>
@@ -89,6 +92,7 @@ export function Chat({ id }: { id: string }) {
         />
       )}
     </section>
+    </KeyNames>
   );
 }
 
