@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { errorMessage, filePage, getConversation, sendMessage, type Activity, type AssistantMessage, type Conversation, type MessageInput, type UserMessage } from "@/lib/api";
 import { formatDuration, formatTime } from "@/lib/format";
+import { CHAT_TEXT, textFormat } from "@/lib/language";
 import { useShell } from "./app-shell";
 import { Composer } from "./composer";
 import { Diagram } from "./diagram";
@@ -12,13 +13,6 @@ import { InlineCode } from "./inline-code";
 import { QuestionPicker } from "./question-picker";
 
 const POLL_MS = 1000;
-
-const STEPS = {
-  guardrail: "Checking the request",
-  intake: "Understanding the request",
-  research: "Designing the schema",
-  generate: "Generating data",
-};
 
 export function Chat({ id }: { id: string }) {
   const { refresh, renames } = useShell();
@@ -61,13 +55,16 @@ export function Chat({ id }: { id: string }) {
     void refresh();
   }
 
-  const decide = () => send({ text: "Decide for me and use sensible defaults.", attachments: [] });
+  // The chat follows the language of its latest message; each text keeps its own direction.
+  const language = last?.language ?? "en";
+  const t = CHAT_TEXT[language];
+  const decide = () => send({ text: t.decideMessage, attachments: [] });
   const questions = last?.status === "needs_input" ? last.questions ?? [] : [];
 
   return (
     <section className="chat">
       <div className="chat-scroll">
-        <div className="messages">
+        <div className="messages" dir={t.dir}>
           {error && <p className="notice error">{error}</p>}
           {conversation?.messages.map((m) =>
             m.role === "user" ? (
@@ -80,13 +77,14 @@ export function Chat({ id }: { id: string }) {
         </div>
       </div>
       {questions.length > 0 && (
-        <QuestionPicker key={last!.id} questions={questions} disabled={running} onAnswer={(text) => send({ text, attachments: [] })} onDecide={decide} />
+        <QuestionPicker key={last!.id} language={language} questions={questions} disabled={running} onAnswer={(text) => send({ text, attachments: [] })} onDecide={decide} />
       )}
       {conversation && (
         <Composer
           draftKey={id}
+          dir={t.dir}
           disabled={running}
-          placeholder={running ? "Synthesis is working. You can send when it finishes." : last?.status === "needs_input" ? "Type your answer" : `Ask for a change to ${conversation.project}`}
+          placeholder={running ? t.working : last?.status === "needs_input" ? t.answer : t.change(conversation.project)}
           onSend={send}
         />
       )}
@@ -105,7 +103,7 @@ function UserBubble({ message }: { message: UserMessage }) {
             {message.attachments.map((a, i) => <span className="chip" key={i}><Icon name="file" />{a.name}</span>)}
           </div>
         )}
-        <InlineCode text={message.text} />
+        {message.text && <div {...textFormat(message.text)}><InlineCode text={message.text} /></div>}
       </div>
       <time className="muted" dateTime={message.time}>{formatTime(message.time)}</time>
     </article>
@@ -116,33 +114,35 @@ function Reply({ message, onDecide }: { message: AssistantMessage; onDecide?: ()
   const { status, result, project, activity } = message;
   const [error, setError] = useState("");
   const tokens = activity.reduce((sum, a) => sum + (a.tokens ?? 0), 0);
+  const language = message.language ?? "en";
+  const t = CHAT_TEXT[language];
   const failed = status === "failed" || status === "rejected";
 
   return (
     <article className="reply" aria-label="Synthesis">
       <span className="brand-mark"><Logo /></span>
-      <div className="reply-body">
-        <div aria-live="polite">
-          {status === "running" && <p className="working"><span className="spinner" />{STEPS[message.step]}</p>}
-          {message.text && <p className={failed ? "error-text" : ""}><InlineCode text={message.text} /></p>}
-          {result && <p><InlineCode text={status === "partial" ? `Some rows could not be generated. ${result.errors[0]}` : `Created ${project} ${result.version}.`} /></p>}
+      <div className="reply-body" lang={language} dir={t.dir}>
+        <div aria-live="polite" className="reply-text">
+          {status === "running" && <p className="working"><span className="spinner" />{t.steps[message.step]}</p>}
+          {message.text && <p {...textFormat(message.text)} className={failed ? "error-text" : ""}><InlineCode text={message.text} /></p>}
+          {result && <p>{status === "partial" ? <>{t.partial} <bdi dir="ltr"><InlineCode text={result.errors[0]} /></bdi></> : <InlineCode text={t.created(`${project} ${result.version}`)} />}</p>}
         </div>
         {result && (
           <ul className="result">
-            {result.tables.map((t) => (
-              <li key={t.name}>
-                <Link href={filePage(`${project}/${result.version}/${t.name}.csv`)}>
-                  <span>{t.name}</span><span className="muted">{t.writtenRows.toLocaleString("en")} rows</span>
+            {result.tables.map((table) => (
+              <li key={table.name}>
+                <Link href={filePage(`${project}/${result.version}/${table.name}.csv`)}>
+                  <bdi>{table.name}</bdi><span className="muted">{t.rows(table.writtenRows)}</span>
                 </Link>
               </li>
             ))}
           </ul>
         )}
-        {message.diagram && <Diagram code={message.diagram} />}
+        {message.diagram && <div className="reply-diagram" dir="ltr"><Diagram code={message.diagram} /></div>}
         {message.records?.map((r) => (
           <div className="records" key={r.table}>
-            <p className="records-title"><Icon name="table" />{r.table}<span className="muted"> · {r.rows.length} of {r.matched.toLocaleString("en")} rows</span></p>
-            <div className="records-scroll">
+            <p className="records-title"><Icon name="table" /><bdi>{r.table}</bdi><span className="muted"> · {t.rowsOf(r.rows.length, r.matched)}</span></p>
+            <div className="records-scroll" dir="ltr">
               <table>
                 <thead><tr>{r.columns.map((c) => <th key={c}>{c}</th>)}</tr></thead>
                 <tbody>{r.rows.map((row, i) => <tr key={i}>{row.map((cell, j) => <td key={j}>{cell}</td>)}</tr>)}</tbody>
@@ -151,17 +151,17 @@ function Reply({ message, onDecide }: { message: AssistantMessage; onDecide?: ()
           </div>
         ))}
         {status === "needs_input" && onDecide && (
-          <button className="button" onClick={() => onDecide().catch((e) => setError(errorMessage(e)))}>Decide for me</button>
+          <button className="button" onClick={() => onDecide().catch((e) => setError(errorMessage(e)))}>{t.decide}</button>
         )}
         {error && <p className="error-text">{error}</p>}
         {activity.length > 0 && (
           <details className="activity">
             <summary>
               <Icon name="chevron" className="chevron" />
-              {activity.length} steps, {tokens.toLocaleString("en")} tokens
-              {message.finishedAt && `, ${formatDuration(Date.parse(message.finishedAt) - Date.parse(message.time))}`}
+              <span>{t.activity(activity.length, tokens)}{message.finishedAt && t.comma}</span>
+              {message.finishedAt && <bdi>{formatDuration(Date.parse(message.finishedAt) - Date.parse(message.time))}</bdi>}
             </summary>
-            <ol>{activity.map((a, i) => <ActivityRow key={i} activity={a} />)}</ol>
+            <ol dir="ltr">{activity.map((a, i) => <ActivityRow key={i} activity={a} />)}</ol>
             <Link href={filePage(`${project}/logs.jsonl`)}>Open full log</Link>
           </details>
         )}

@@ -192,7 +192,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                   <li key={c.id} className="tree-row">
                     <Link href={`/${c.id}`} className={pathname === `/${c.id}` ? "active" : ""} aria-current={pathname === `/${c.id}` ? "page" : undefined} title={c.title}>
                       <span className={`shape ${STATUS[c.status].shape}`} role="img" aria-label={STATUS[c.status].label} title={STATUS[c.status].label} />
-                      <span className="ellipsis"><InlineCode text={c.title} /></span>
+                      <span className="ellipsis" dir="auto"><InlineCode text={c.title} /></span>
                     </Link>
                     <span className="row-actions">
                       <button title="Rename" aria-label={`Rename ${c.title}`} onClick={() => setRenamingChat(c)}><Icon name="pen" /></button>

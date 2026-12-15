@@ -45,6 +45,20 @@ data/                  (git-ignored, override with DATA_DIR)
       subscription.csv
 ```
 
+## Arabic chat (`pipeline/language.ts`, called from `conversations.ts`)
+
+```
+Arabic message -> redact PII -> normalize (code) -> translate to English (LLM) -> pipeline, memory and logs in English
+               -> reply translated to Arabic (LLM); names, data, SQL and diagrams stay English
+English message -> pipeline as before (intake rewrites it), no extra LLM call
+```
+
+- Language is decided per message: Arabic when 30% of the words are, in the message or its first line. Digits alone, or one English word answering a question, keep the chat's language.
+- `normalizeArabic`: removes vowel marks, stretching and invisible characters; plain digits and punctuation. Letters that can change a word (أ, ة, ى) stay.
+- Stored in `conversation.json`: a user message has `text` (as typed, PII redacted), `normalizedText` and `englishText`; a reply has `text`, `englishText`, and `questions` with `englishQuestions`. A picked answer is mapped back to its English original without the LLM.
+- `missingTerms` checks that snake_case names, backticked words, versions and numbers of 2 or more digits survive a translation. One retry; then that reply text stays English. If the model cannot be asked, the Arabic text goes to the pipeline as it is and `englishText` is missing.
+- Client (`lib/language.ts`): the chat layout follows the language of the latest message, each text and the message box have their own direction. Tables of data, diagrams and logs are always left to right. The rest of the dashboard is English.
+
 ## Reading large files (`pipeline/csv.ts`)
 
 Nothing loads a whole CSV into memory.

@@ -62,11 +62,18 @@ export interface Activity {
   error?: string;
 }
 
+export type Language = "en" | "ar";
+
 export interface UserMessage {
   id: string;
   role: "user";
   time: string;
   text: string;
+  /** Missing in older chats, which are English. */
+  language?: Language;
+  /** Arabic messages only. */
+  normalizedText?: string;
+  englishText?: string;
   project?: string;
   version?: string;
   /** Export jobs tagged with @. */
@@ -91,6 +98,10 @@ export interface AssistantMessage {
   status: Status;
   step: "guardrail" | "intake" | "research" | "generate";
   text: string;
+  /** Language of the message this answers. */
+  language?: Language;
+  /** Arabic replies only: the text before translation. */
+  englishText?: string;
   /** With needs_input: questions with answers to pick from. */
   questions?: Question[];
   result?: RunResult;

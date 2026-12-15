@@ -4,13 +4,14 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import path from "node:path";
 import { redactPii, RejectedError } from "./pipeline/guardrail.js";
 import { askModel, type AskLlm } from "./pipeline/llm.js";
-import type { Question } from "./pipeline/intake.js";
+import { questionText, type Question } from "./pipeline/intake.js";
+import { detectLanguage, normalizeArabic, pickedInEnglish, translateToArabic, translateToEnglish, type Language } from "./pipeline/language.js";
 import { nameProject } from "./pipeline/naming.js";
 import { runPipeline, type RunResult, type Step } from "./pipeline/orchestrator.js";
 import { answerCapacity, asksCapacity } from "./capacity/agent.js";
 import { describeExport, getExport } from "./etl/exports.js";
-import { createLog, type LogEntry } from "./pipeline/log.js";
-import { createProject, DATA_DIR, projectExists } from "./pipeline/storage.js";
+import { createLog, withLog, type Log, type LogEntry } from "./pipeline/log.js";
+import { createProject, DATA_DIR, projectExists, readLatestSchema } from "./pipeline/storage.js";
 import { shortText } from "./pipeline/timeline.js";
 
 /** One LLM or tool call, shown as activity under a reply. Full details are in the project's logs.jsonl. */
@@ -30,8 +31,14 @@ interface UserMessage {
   id: string;
   role: "user";
   time: string;
-  /** PII is redacted, as in the logs. */
+  /** As typed. PII is redacted, as in the logs. */
   text: string;
+  /** Missing in chats from before Arabic support, which are English. */
+  language?: Language;
+  /** Arabic messages only: one spelling, plain digits and punctuation. */
+  normalizedText?: string;
+  /** Arabic messages only: what the pipeline works with. */
+  englishText?: string;
   /** Project tagged with @. */
   project?: string;
   /** Version tagged with it, as in @project-v2. */
@@ -51,10 +58,15 @@ export interface AssistantMessage {
   /** "partial" means some batches failed, so foreign keys may point to missing rows. */
   status: "running" | "needs_input" | "replied" | "done" | "partial" | "rejected" | "failed";
   step: Step;
-  /** A question, an answer or an error. */
+  /** A question, an answer or an error, in the language of the message it answers. */
   text: string;
+  language?: Language;
+  /** Arabic replies only: the text before translation. */
+  englishText?: string;
   /** With needs_input: questions with answers to pick from. */
   questions?: Question[];
+  /** Arabic replies only: a picked answer is sent to the pipeline as its English original. */
+  englishQuestions?: Question[];
   result?: RunResult;
   /** Mermaid code. */
   diagram?: string;
@@ -124,15 +136,17 @@ export function renameConversation(conversation: Conversation, title: string) {
 }
 
 const MAX_OTHER_REQUESTS = 10;
+/** Names given to the translator to leave in English. */
+const MAX_NAMES = 300;
 
 /** What this chat did in other projects, oldest first. Each project has its own memory, which knows nothing of the others. */
 function describeOtherProjects(conversation: Conversation, project: string): string {
   const lines = conversation.messages.flatMap((m, i) => {
     const answer = conversation.messages[i + 1];
     if (m.role !== "user" || answer?.role !== "assistant" || answer.project === project) return [];
-    const outcome = answer.result ? `created ${answer.result.version} with ${answer.result.tables.map((t) => `${t.name} (${t.writtenRows} rows)`).join(", ")}` : shortText(answer.text ?? "");
+    const outcome = answer.result ? `created ${answer.result.version} with ${answer.result.tables.map((t) => `${t.name} (${t.writtenRows} rows)`).join(", ")}` : shortText(answer.englishText ?? answer.text ?? "");
     const tags = [m.jobs?.length && `export jobs: ${m.jobs.map((j) => j.name).join(", ")}`, m.attachments?.length && `files: ${m.attachments.map((f) => f.name).join(", ")}`].filter(Boolean).join("; ");
-    return [`project ${answer.project}${m.version ? ` ${m.version}` : ""}: "${shortText(m.text)}" -> ${outcome}${tags && ` [${tags}]`}`];
+    return [`project ${answer.project}${m.version ? ` ${m.version}` : ""}: "${shortText(m.englishText ?? m.text)}" -> ${outcome}${tags && ` [${tags}]`}`];
   });
   return lines.slice(-MAX_OTHER_REQUESTS).map((line, i) => `${i + 1}. ${line}`).join("\n");
 }
@@ -154,11 +168,43 @@ export function renameInConversations(from: string, to: string) {
   save();
 }
 
+interface ReadMessage {
+  language: Language;
+  normalizedText?: string;
+  /** Null when an Arabic message could not be translated. */
+  englishText: string | null;
+}
+
+/** Finds the language of a message and, for Arabic, its normalized and English versions. `text` is already redacted. */
+async function readMessage(ask: AskLlm, log: Log, text: string, existing?: Conversation): Promise<ReadMessage> {
+  const previous = existing && lastReply(existing);
+  const picked = previous?.language === "ar" ? pickedInEnglish(text, previous.questions, previous.englishQuestions) : null;
+  // "500", or one English word such as a table name, answers in the language of the question.
+  const detected = detectLanguage(text);
+  const inherits = detected === null || (detected === "en" && previous?.status === "needs_input" && !/\s/.test(text.trim()));
+  const language = picked !== null ? "ar" : (inherits && previous?.language) || detected || "en";
+  if (language === "en") return { language, englishText: text };
+
+  // Again redacted: invisible characters may have hidden personal data.
+  const normalizedText = redactPii(normalizeArabic(text));
+  log("translator", "Arabic normalized", { tool: "normalize_arabic", params: { characters: text.length }, normalizedText });
+  if (picked !== null) return { language, normalizedText, englishText: picked };
+  if (!/\p{Script=Arabic}/u.test(normalizedText)) return { language, normalizedText, englishText: normalizedText };
+  return { language, normalizedText, englishText: await translateToEnglish(withLog(ask, log, "translator"), log, normalizedText, previous?.englishText ?? previous?.text) };
+}
+
 /** Adds a user message and starts the pipeline in the background. Creates the conversation when none is given. */
 export async function sendMessage(input: MessageInput, existing?: Conversation, ask: AskLlm = askModel): Promise<Conversation> {
   const { attachments } = input;
   const files = attachments.map(({ name, size }) => ({ name: redactPii(name), size }));
   const text = redactPii(input.text);
+  if (existing && isRunning(existing)) throw new BusyError(); // before paying for a translation
+  const replyId = randomUUID();
+  // The project, and so its log, may not exist yet: it is named after the English text.
+  const waiting: Parameters<Log>[] = [];
+  const { language, normalizedText, englishText } = await readMessage(ask, (...entry) => waiting.push(entry), text, existing);
+  // What the pipeline works with. Most models also understand untranslated Arabic.
+  const english = englishText ?? normalizedText ?? text;
   // Without a tag, follow-ups stay on the conversation's project and a new chat gets a new one.
   const jobs = (input.jobs ?? []).flatMap((id) => {
     const job = getExport(id);
@@ -167,12 +213,13 @@ export async function sendMessage(input: MessageInput, existing?: Conversation, 
   // A new chat about a job stays on the job's project instead of creating an empty one.
   let project = input.project ?? existing?.project ?? jobs[0]?.project;
   // A new project is named after the request, such as "saas-dataset".
-  if (!project || !(await projectExists(project))) project = await createProject(await nameProject(ask, text || files[0]?.name || ""));
+  if (!project || !(await projectExists(project))) project = await createProject(await nameProject(ask, english || files[0]?.name || ""));
+  const earlyLog: LogEntry[] = [];
+  const log = createLog(project, replyId, (e) => earlyLog.push(e));
+  for (const entry of waiting) log(...entry);
   // Space questions go to the capacity agent first; its measured facts become context for the reply.
-  const replyId = randomUUID();
-  const capacityLog: LogEntry[] = [];
-  const capacity = asksCapacity(text)
-    ? await answerCapacity(ask, createLog(project, replyId, (e) => capacityLog.push(e)), text, project).then(
+  const capacity = asksCapacity(english)
+    ? await answerCapacity(ask, log, english, project).then(
         (a) => a.context,
         (error) => `Capacity check could not run: ${error instanceof Error ? error.message : String(error)}`,
       )
@@ -189,16 +236,16 @@ export async function sendMessage(input: MessageInput, existing?: Conversation, 
     updatedAt: time,
     messages: [],
   };
-  const reply: AssistantMessage = { id: replyId, role: "assistant", time, project, status: "running", step: "guardrail", text: "", activity: [] };
-  for (const entry of capacityLog) addActivity(reply.activity, entry);
-  conversation.messages.push({ id: randomUUID(), role: "user", time, text, project: input.project, ...(input.project && input.version && { version: input.version }), ...(jobs.length && { jobs: jobs.map((j) => ({ id: j.id, name: redactPii(j.name) })) }), attachments: files }, reply);
+  const reply: AssistantMessage = { id: replyId, role: "assistant", time, project, status: "running", step: "guardrail", text: "", language, activity: [] };
+  for (const entry of earlyLog) addActivity(reply.activity, entry);
+  conversation.messages.push({ id: randomUUID(), role: "user", time, text, language, ...(language === "ar" && { normalizedText, ...(englishText !== null && { englishText }) }), project: input.project, ...(input.project && input.version && { version: input.version }), ...(jobs.length && { jobs: jobs.map((j) => ({ id: j.id, name: redactPii(j.name) })) }), attachments: files }, reply);
   conversation.project = project;
   conversation.updatedAt = time;
   conversations.set(conversation.id, conversation);
   save();
 
   const prompt = [
-    input.text || (jobs.length ? "Explain how this export went." : "Create a dataset from the attached files."),
+    (language === "ar" ? english : input.text) || (jobs.length ? "Explain how this export went." : "Create a dataset from the attached files."),
     ...jobs.map((j) => `Tagged ${describeExport(j.id)}`),
     ...(capacity ? [capacity] : []),
     ...(input.project && input.version ? [`Tagged version ${input.version} of project ${input.project}: questions and records refer to this version.`] : []),
@@ -231,9 +278,31 @@ async function run(conversation: Conversation, reply: AssistantMessage, prompt: 
     if (!(error instanceof RejectedError)) console.error(`Run ${reply.id} failed`, error);
     outcome = { status: error instanceof RejectedError ? "rejected" : "failed", text: error instanceof Error ? error.message : String(error) };
   }
+  if (reply.language === "ar") outcome = { ...outcome, ...(await inArabic(reply, outcome, ask)) };
   Object.assign(reply, outcome, { finishedAt: new Date().toISOString() });
   conversation.updatedAt = reply.finishedAt!;
   save();
+}
+
+/** The texts of a reply in Arabic, next to their English originals. Data, names and diagrams stay as they are. */
+async function inArabic(reply: AssistantMessage, { text = "", questions = [] }: Partial<AssistantMessage>, ask: AskLlm): Promise<Partial<AssistantMessage>> {
+  if (!text) return {};
+  const log = createLog(reply.project, reply.id, (entry) => {
+    addActivity(reply.activity, entry);
+    save();
+  });
+  const schema = await readLatestSchema(reply.project).catch(() => undefined);
+  const names = [...new Set([reply.project, ...(schema?.tables ?? []).flatMap((t) => [t.name, ...t.columns.map((c) => c.name)])])].slice(0, MAX_NAMES);
+  // With questions, the text is the questions joined.
+  const texts = questions.length ? questions.flatMap((q) => [q.question, ...q.options]) : [text];
+  const arabic = await translateToArabic(withLog(ask, log, "translator"), log, texts, names);
+  if (!questions.length) return { text: arabic[0], englishText: text };
+  const translated = questions.map((q) => {
+    const [question, ...options] = arabic.splice(0, q.options.length + 1).map((t) => t.replace(/\s+/g, " "));
+    // Two options with the same Arabic text could not be told apart.
+    return new Set(options).size === options.length ? { question, options } : { question, options: q.options };
+  });
+  return { text: questionText(translated), englishText: text, questions: translated, englishQuestions: questions };
 }
 
 /** Keeps LLM and tool calls. Batches for the same columns of a file become one entry. */

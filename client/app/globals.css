@@ -2774,3 +2774,15 @@ dialog p {
     margin-left: 0;
   }
 }
+
+/* Arabic texts in the chat run right to left; names, data and logs inside them stay left to right */
+.messages [lang="ar"],
+.questions[lang="ar"] {
+  line-height: 1.8;
+}
+.reply-diagram {
+  width: 100%;
+}
+[dir="rtl"] > .activity:not([open]) .chevron {
+  rotate: 180deg;
+}

@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { errorMessage, getDatabases, getProject, getSchemaReference, getTargets, uploadAttachment, type MessageInput, type Targets } from "@/lib/api";
 import { formatTime } from "@/lib/format";
+import { textFormat } from "@/lib/language";
 import { useShell, type Draft } from "./app-shell";
 import { Icon } from "./icons";
 
@@ -81,13 +82,15 @@ interface Props {
   /** Conversation id, or "new". */
   draftKey: string;
   placeholder: string;
+  /** Writing direction of the empty box; typed text sets its own. */
+  dir?: "ltr" | "rtl";
   disabled?: boolean;
   onSend: (message: MessageInput) => Promise<void>;
   handle?: RefObject<ComposerHandle | null>;
 }
 
 /** The message box. Typing @ opens the project list; + adds files. */
-export function Composer({ draftKey, placeholder, disabled = false, onSend, handle }: Props) {
+export function Composer({ draftKey, placeholder, dir = "ltr", disabled = false, onSend, handle }: Props) {
   const { projects, jobs, drafts, renames } = useShell();
   const [draft, setDraftState] = useState<Draft>(() => drafts.current.get(draftKey) ?? { text: "", attachments: [] });
   const [mention, setMention] = useState<{ start: number; end: number; query: string } | null>(null);
@@ -366,7 +369,7 @@ export function Composer({ draftKey, placeholder, disabled = false, onSend, hand
           {busy === "reading" ? <span className="spinner" /> : <Icon name="plus" />}
         </button>
         <input ref={picker} type="file" hidden multiple accept={FILE_TYPES} onChange={(e) => { void addFiles([...e.target.files!]); e.target.value = ""; }} />
-        <div className="input-wrap">
+        <div className="input-wrap" dir={draft.text.trim() ? textFormat(draft.text).dir : dir}>
           {/* Same text as the box, with tags painted behind it: the box itself is see-through. */}
           <div ref={mirror} className="input-mirror" aria-hidden="true">
             {highlight(draft.text, tagTokens(draft)).map((p, k) => (p.tag ? <mark key={k}>{p.text}</mark> : <span key={k}>{p.text}</span>))}

@@ -1,11 +1,14 @@
 "use client";
 
 import { useState } from "react";
-import { errorMessage, type Question } from "@/lib/api";
+import { errorMessage, type Language, type Question } from "@/lib/api";
+import { CHAT_TEXT } from "@/lib/language";
 import { Icon } from "./icons";
+import { InlineCode } from "./inline-code";
 
 interface Props {
   questions: Question[];
+  language: Language;
   disabled?: boolean;
   /** Sends the answers as the next message. */
   onAnswer: (text: string) => Promise<void>;
@@ -13,12 +16,13 @@ interface Props {
 }
 
 /** Clarifying questions above the message box. One click per question; the last answer sends them all. */
-export function QuestionPicker({ questions, disabled = false, onAnswer, onDecide }: Props) {
+export function QuestionPicker({ questions, language, disabled = false, onAnswer, onDecide }: Props) {
   const [answers, setAnswers] = useState<(string | undefined)[]>([]);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
   const [hidden, setHidden] = useState(false);
   if (hidden) return null;
+  const t = CHAT_TEXT[language];
 
   async function submit(work: () => Promise<void>) {
     setSending(true);
@@ -44,26 +48,26 @@ export function QuestionPicker({ questions, disabled = false, onAnswer, onDecide
   const locked = disabled || sending;
 
   return (
-    <section className="questions" aria-label="Questions from Synthesis">
+    <section className="questions" lang={language} dir={t.dir} aria-label="Questions from Synthesis">
       <header>
-        <span>{questions.length === 1 ? "Pick an answer, or type your own below" : `Answer ${questions.length} questions, or type your own below`}</span>
-        <button type="button" className="icon-button" aria-label="Hide questions" title="Hide" onClick={() => setHidden(true)}><Icon name="close" /></button>
+        <span>{questions.length === 1 ? t.pickOne : t.pickMany(questions.length)}</span>
+        <button type="button" className="icon-button" aria-label={t.hide} title={t.hide} onClick={() => setHidden(true)}><Icon name="close" /></button>
       </header>
       {questions.map((q, i) => (
         <fieldset key={i} disabled={locked}>
-          <legend>{q.question}</legend>
+          <legend><InlineCode text={q.question} /></legend>
           <div className="options">
             {q.options.map((option) => (
               <button type="button" key={option} className="option" aria-pressed={answers[i] === option} onClick={() => pick(i, option)}>
-                {option}
+                <bdi><InlineCode text={option} /></bdi>
               </button>
             ))}
           </div>
         </fieldset>
       ))}
       <footer>
-        {sending ? <span className="muted"><span className="spinner" /> Sending</span> : <span className="muted">{answers.filter(Boolean).length} of {questions.length} answered</span>}
-        <button type="button" className="text-button" disabled={locked} onClick={() => void submit(onDecide)}>Decide for me</button>
+        {sending ? <span className="muted"><span className="spinner" /> {t.sending}</span> : <span className="muted">{t.answered(answers.filter(Boolean).length, questions.length)}</span>}
+        <button type="button" className="text-button" disabled={locked} onClick={() => void submit(onDecide)}>{t.decide}</button>
       </footer>
       {error && <p className="error-text" role="alert">{error}</p>}
     </section>
