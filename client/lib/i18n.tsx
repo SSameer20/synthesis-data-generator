@@ -1,18 +1,36 @@
 "use client";
 
-import { createContext, Fragment, useContext, useMemo, type ReactNode } from "react";
+import { useRouter } from "next/navigation";
+import { createContext, Fragment, useContext, useMemo, useState, type ReactNode } from "react";
 import type { Language } from "./api";
 import { ARABIC } from "./arabic";
 import { formatTime } from "./format";
-import { translate, translateMessage, type Text } from "./translate";
+import { LANGUAGE_COOKIE, translate, translateMessage, type Text } from "./translate";
 
-const LanguageContext = createContext<Language>("en");
+const LanguageContext = createContext<{ language: Language; setLanguage: (language: Language) => void }>({ language: "en", setLanguage: () => {} });
 
-/** The layout passes the language from the URL, so it is the only source. */
-export const LanguageProvider = ({ language, children }: { language: Language; children: ReactNode }) => <LanguageContext value={language}>{children}</LanguageContext>;
+/** Holds the dashboard language. `initial` is the saved one, which the layout reads from the cookie. */
+export function LanguageProvider({ initial, children }: { initial: Language; children: ReactNode }) {
+  const [language, setState] = useState(initial);
+  const router = useRouter();
+  const value = useMemo(
+    () => ({
+      language,
+      setLanguage: (next: Language) => {
+        document.cookie = `${LANGUAGE_COOKIE}=${next}; path=/; max-age=31536000; samesite=lax`;
+        setState(next);
+        router.refresh(); // the page title and <html lang dir> come from the server
+      },
+    }),
+    [language, router],
+  );
+  return <LanguageContext value={value}>{children}</LanguageContext>;
+}
+
+export const useSetLanguage = () => useContext(LanguageContext).setLanguage;
 
 export function useI18n() {
-  const language = useContext(LanguageContext);
+  const { language } = useContext(LanguageContext);
   return useMemo(
     () => ({
       language,

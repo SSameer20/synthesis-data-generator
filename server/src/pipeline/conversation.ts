@@ -1,6 +1,7 @@
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import * as z from "zod";
+import { guideSchema } from "./guide.js";
 import type { AskLlm } from "./llm.js";
 import { projectDir } from "./storage.js";
 import { timelineEntrySchema } from "./timeline.js";
@@ -23,6 +24,8 @@ const conversationSchema = z.object({
   openRequests: z.array(z.string()),
   /** Clarifying questions asked in a row for the open request. */
   questionsAsked: z.number(),
+  /** Set while a guided chat (from a domain card) is between its first message and its data. */
+  guide: guideSchema.nullable().default(null),
 });
 
 export type Conversation = z.infer<typeof conversationSchema>;
@@ -35,7 +38,7 @@ export async function readConversation(project: string): Promise<Conversation> {
     return conversationSchema.parse(JSON.parse(await readFile(stateFile(project), "utf8")));
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-    return { summary: "", messages: [], timeline: [], design: "", openRequests: [], questionsAsked: 0 };
+    return { summary: "", messages: [], timeline: [], design: "", openRequests: [], questionsAsked: 0, guide: null };
   }
 }
 

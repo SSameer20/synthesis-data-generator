@@ -85,5 +85,17 @@ export async function createVersion(dataset: Dataset, project: string): Promise<
   return version;
 }
 
+/** Folder of a guided chat's sample rows while they are made. The dot hides it from the dashboard. */
+export const SAMPLE = ".sample";
+
+export async function createSample(dataset: Dataset, project: string): Promise<string> {
+  await removeSample(project);
+  await mkdir(versionDir(project, SAMPLE));
+  await writeFile(path.join(versionDir(project, SAMPLE), "schema.json"), JSON.stringify(dataset));
+  return SAMPLE;
+}
+
+export const removeSample = (project: string) => rm(versionDir(project, SAMPLE), { recursive: true, force: true });
+
 export const toCsvLine = (cells: string[]) =>
   cells.map((c) => (/[",\r\n]/.test(c) ? `"${c.replaceAll('"', '""')}"` : c)).join(",") + "\n";

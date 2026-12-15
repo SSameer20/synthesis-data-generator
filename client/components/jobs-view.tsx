@@ -1,12 +1,12 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { errorMessage, getJobs, reportUrl, type ExportSummary } from "@/lib/api";
 import { Icon } from "./icons";
 import { formatDuration } from "@/lib/format";
 import { useI18n } from "@/lib/i18n";
 import type { Text } from "@/lib/translate";
-import { Link } from "@/lib/navigation";
 
 const POLL_MS = 2000;
 

@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { LanguageProvider } from "@/lib/i18n";
 import { getLanguage } from "@/lib/server-language";
 import "@fontsource-variable/inter";
-import "../globals.css";
+import "./globals.css";
 
 export const metadata: Metadata = {
   title: { default: "Synthesis Data Generator", template: "%s · Synthesis" },
@@ -16,7 +16,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
   const language = await getLanguage();
   return (
     <html lang={language} dir={language === "ar" ? "rtl" : "ltr"}>
-      <body><LanguageProvider language={language}>{children}</LanguageProvider></body>
+      <body><LanguageProvider initial={language}>{children}</LanguageProvider></body>
     </html>
   );
 }

@@ -58,9 +58,11 @@ function applyRule(table: DrawnTable, rule: string) {
 }
 
 /** Reads the CREATE TABLE statements in a text, such as a message with an attached .sql file. */
-export function readSqlTables(text: string): { tables: DrawnTable[]; sql: string; rest: string } {
+export function readSqlTables(text: string): { tables: DrawnTable[]; sql: string; rest: string; statements: string[]; keys: string[] } {
   const tables: DrawnTable[] = [];
+  /** CREATE TABLE statements, one per table; `keys` are the ALTER TABLE statements for them. */
   const statements: string[] = [];
+  const keys: string[] = [];
   let rest = "";
   let from = 0;
   for (const match of text.matchAll(CREATE)) {
@@ -93,9 +95,40 @@ export function readSqlTables(text: string): { tables: DrawnTable[]; sql: string
       const table = tables.find((t) => t.name.toLowerCase() === bare(path).toLowerCase());
       if (!table) continue;
       applyRule(table, rule);
-      statements.push(statement);
+      keys.push(statement);
       rest = rest.replace(statement, () => "");
     }
   }
-  return { tables, sql: statements.join("\n"), rest };
+  return { tables, sql: [...statements, ...keys].join("\n"), rest, statements, keys };
+}
+
+const END = String.raw`(?=[ \t]*(?:;|\r?\n\s*GO\b))`;
+/** Statements and lines about the server or the script, not the tables. Strict, as the text around a script is the user's own. */
+const NOT_SCHEMA = [
+  /\/\*[\s\S]*?\*\//g,
+  /^[ \t]*--.*$/gm,
+  // With a ";" or GO behind it, or options such as ON PRIMARY (...); in capitals the bare line is enough.
+  new RegExp(`^[ \\t]*(?:CREATE|ALTER|DROP)\\s+(?:DATABASE|SCHEMA|LOGIN|USER|ROLE)\\s+(?:IF\\s+(?:NOT\\s+)?EXISTS\\s+)?${NAME}(?:\\s+(?:ON|SET|WITH|CHARACTER|COLLATE|DEFAULT|OWNER|ENCODING|CONTAINMENT|AUTHORIZATION|FOR|CASCADE)\\b(?:(?!\\n\\s*\\n)[^;])*?)?${END}[ \\t]*;?`, "gim"),
+  new RegExp(`^[ \\t]*CREATE DATABASE (?:IF NOT EXISTS )?${NAME}[ \\t]*$`, "gm"),
+  new RegExp(`^[ \\t]*USE\\s+${NAME}${END}[ \\t]*;?`, "gim"),
+  /^[ \t]*SET\s+[A-Z_ ]+\s(?:ON|OFF)[ \t]*;?[ \t]*$/gim,
+  /^[ \t]*SET\s+[\w@.]+\s*=[^;\n]*;/gim,
+  /^[ \t]*(?:BEGIN|COMMIT|START TRANSACTION)(?:[ \t]+TRANSACTION)?[ \t]*;/gim,
+  /^[ \t]*GO[ \t]*;?[ \t]*$/gim,
+];
+
+/**
+ * A pasted script as its design only: without CREATE DATABASE, USE, GO and the like, which nobody here runs.
+ * The tables and the user's own words stay. A text without tables is returned as it is.
+ */
+export function keepSchemaOnly(text: string): string {
+  const { tables, rest, statements, keys } = readSqlTables(text);
+  if (!tables.length) return text;
+  let clean = rest;
+  for (const pattern of NOT_SCHEMA) clean = clean.replace(pattern, "");
+  // Back from "(table x)" to the statements, in order. A marker the user typed stays, as it has no statement left.
+  let i = 0;
+  clean = clean.replace(/\(table ([^)\n]+)\)/g, (marker, name) => (tables[i]?.name === name ? statements[i++] : marker));
+  if (keys.length) clean = `${clean.trimEnd()}\n${keys.join("\n")}`;
+  return clean.replace(/[ \t]+$/gm, "").replace(/\n{3,}/g, "\n\n").trim();
 }

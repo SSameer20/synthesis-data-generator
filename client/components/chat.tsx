@@ -1,11 +1,11 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { errorMessage, filePage, getConversation, sendMessage, type Activity, type AssistantMessage, type Conversation, type MessageInput, type UserMessage } from "@/lib/api";
 import { formatDuration } from "@/lib/format";
 import { useI18n } from "@/lib/i18n";
 import { CHAT_TEXT, textFormat } from "@/lib/language";
-import { Link } from "@/lib/navigation";
 import { useShell } from "./app-shell";
 import { CodeBlock } from "./code-block";
 import { Composer } from "./composer";
@@ -16,11 +16,28 @@ import { QuestionPicker } from "./question-picker";
 
 const POLL_MS = 1000;
 
+/** Replies whose data the user does not want in a database. Asked once per result, also after a reload. */
+const DECLINED_KEY = "declined-inserts";
+const MAX_DECLINED = 200;
+/** Typed answers to the insert question. Anything longer is a normal message. */
+const TYPED_YES = /^\s*(yes|yeah|yep|ok|okay|sure|insert it|yes,? insert it|نعم|أجل|حسنا|حسنًا)[\s.!]*$/i;
+const TYPED_NO = /^\s*(no|nope|no,? thanks|لا|لا شكرا|لا شكرًا)[\s.!]*$/i;
+
+function readDeclined(): string[] {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(DECLINED_KEY) ?? "[]");
+    return Array.isArray(saved) ? saved : [];
+  } catch {
+    return []; // storage is blocked or was edited
+  }
+}
+
 export function Chat({ id }: { id: string }) {
-  const { language: page, msg } = useI18n();
-  const { refresh, renames, projects, jobs } = useShell();
+  const { language: page, tr, msg } = useI18n();
+  const { refresh, renames, projects, jobs, projectActions } = useShell();
   const [conversation, setConversation] = useState<Conversation | null>(null);
   const [error, setError] = useState("");
+  const [declined, setDeclined] = useState<string[]>([]);
   const end = useRef<HTMLDivElement>(null);
 
   const load = useCallback(async () => {
@@ -35,6 +52,8 @@ export function Chat({ id }: { id: string }) {
   useEffect(() => {
     void load();
   }, [load, renames]);
+
+  useEffect(() => setDeclined(readDeclined()), []);
 
   const last = conversation?.messages.at(-1) as AssistantMessage | undefined;
   const running = last?.status === "running";
@@ -62,7 +81,29 @@ export function Chat({ id }: { id: string }) {
   const t = CHAT_TEXT[page];
   // In the language of the chat, as the reply follows it.
   const decide = () => send({ text: CHAT_TEXT[last?.language ?? "en"].decideMessage, attachments: [] });
+  // The schema and the sample are for the user to judge.
+  const canDecide = !last?.guide || last.guide === "rows";
   const questions = last?.status === "needs_input" ? last.questions ?? [] : [];
+
+  // After new data: straight on to the export, unless it was exported or declined before.
+  const result = last?.status === "done" ? last.result : undefined;
+  const askInsert = result && !declined.includes(last!.id) && !jobs.some((j) => j.project === result.project && j.version === result.version);
+  const yes = tr("Yes, insert it");
+
+  function declineInsert() {
+    const next = [...readDeclined(), last!.id].slice(-MAX_DECLINED);
+    setDeclined(next);
+    try {
+      localStorage.setItem(DECLINED_KEY, JSON.stringify(next));
+    } catch {
+      // Only this page remembers it then.
+    }
+  }
+
+  async function answerInsert(answer: string) {
+    if (answer === yes) projectActions.export(result!.project, result!.version);
+    else declineInsert();
+  }
 
   const names = [...(conversation ? chatNames(conversation) : []), ...[...projects, ...jobs.map((j) => j.name)].filter(isDistinct)];
 
@@ -76,14 +117,17 @@ export function Chat({ id }: { id: string }) {
             m.role === "user" ? (
               <UserBubble key={m.id} message={m} />
             ) : (
-              <Reply key={m.id} message={m} onDecide={m === last && questions.length === 0 ? decide : undefined} />
+              <Reply key={m.id} message={m} onDecide={m === last && canDecide && questions.length === 0 ? decide : undefined} />
             ),
           )}
           <div ref={end} />
         </div>
       </div>
       {questions.length > 0 && (
-        <QuestionPicker key={last!.id} language={page} questions={questions} disabled={running} onAnswer={(text) => send({ text, attachments: [] })} onDecide={decide} />
+        <QuestionPicker key={last!.id} language={page} questions={questions} disabled={running} onAnswer={(text) => send({ text, attachments: [] })} onDecide={canDecide ? decide : undefined} />
+      )}
+      {askInsert && (
+        <QuestionPicker key={last!.id} language={page} questions={[{ question: tr("Should I insert this data into a database?"), options: [yes, tr("No")] }]} onAnswer={answerInsert} onHide={declineInsert} />
       )}
       {conversation && (
         <Composer
@@ -91,7 +135,11 @@ export function Chat({ id }: { id: string }) {
           dir={t.dir}
           disabled={running}
           placeholder={running ? t.working : last?.status === "needs_input" ? t.answer : t.change(conversation.project)}
-          onSend={send}
+          onSend={async (message) => {
+            if (askInsert && !message.attachments.length && TYPED_YES.test(message.text)) return answerInsert(yes);
+            if (askInsert && !message.attachments.length && TYPED_NO.test(message.text)) return declineInsert();
+            await send(message);
+          }}
         />
       )}
     </section>

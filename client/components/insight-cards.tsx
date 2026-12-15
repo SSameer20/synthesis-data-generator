@@ -1,10 +1,10 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import { filePage, formatBytes, getInsights, type Breakdown, type Insights } from "@/lib/api";
 import { domainInfo } from "@/lib/domains";
 import { useI18n } from "@/lib/i18n";
-import { Link } from "@/lib/navigation";
 import { Icon } from "./icons";
 
 /** Full up to 99,999, then short ("1.2M"), with the exact number in the tooltip. */

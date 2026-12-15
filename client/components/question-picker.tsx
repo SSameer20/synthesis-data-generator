@@ -14,11 +14,14 @@ interface Props {
   disabled?: boolean;
   /** Sends the answers as the next message. */
   onAnswer: (text: string) => Promise<void>;
-  onDecide: () => Promise<void>;
+  /** Left out when only the user can answer. */
+  onDecide?: () => Promise<void>;
+  /** Called when the questions are closed without an answer. */
+  onHide?: () => void;
 }
 
 /** Clarifying questions above the message box. One click per question; the last answer sends them all. */
-export function QuestionPicker({ questions, language, disabled = false, onAnswer, onDecide }: Props) {
+export function QuestionPicker({ questions, language, disabled = false, onAnswer, onDecide, onHide }: Props) {
   const [answers, setAnswers] = useState<(string | undefined)[]>([]);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
@@ -32,8 +35,10 @@ export function QuestionPicker({ questions, language, disabled = false, onAnswer
     setError("");
     try {
       await work();
+      setAnswers([]); // when the questions stay, as after a cancelled dialog, they can be answered again
     } catch (e) {
       setError(errorMessage(e));
+    } finally {
       setSending(false);
     }
   }
@@ -54,7 +59,7 @@ export function QuestionPicker({ questions, language, disabled = false, onAnswer
     <section className="questions" lang={language} dir={t.dir} aria-label={t.questions}>
       <header>
         <span>{questions.length === 1 ? t.pickOne : t.pickMany(questions.length)}</span>
-        <button type="button" className="icon-button" aria-label={t.hide} title={t.hide} onClick={() => setHidden(true)}><Icon name="close" /></button>
+        <button type="button" className="icon-button" aria-label={t.hide} title={t.hide} onClick={() => { setHidden(true); onHide?.(); }}><Icon name="close" /></button>
       </header>
       {questions.map((q, i) => (
         <fieldset key={i} disabled={locked}>
@@ -70,7 +75,7 @@ export function QuestionPicker({ questions, language, disabled = false, onAnswer
       ))}
       <footer>
         {sending ? <span className="muted"><span className="spinner" /> {t.sending}</span> : <span className="muted">{t.answered(answers.filter(Boolean).length, questions.length)}</span>}
-        <button type="button" className="text-button" disabled={locked} onClick={() => void submit(onDecide)}>{t.decide}</button>
+        {onDecide && <button type="button" className="text-button" disabled={locked} onClick={() => void submit(onDecide)}>{t.decide}</button>}
       </footer>
       {error && <p className="error-text" role="alert">{msg(error)}</p>}
     </section>

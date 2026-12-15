@@ -41,9 +41,10 @@ const MAX_FILES = 5;
 
 const messageSchema = z
   .object({
-    text: z.string().trim().max(10_000),
+    text: z.string().trim().max(20_000),
     project: z.string().optional(),
     version: z.string().regex(/^v\d+$/).optional(),
+    guided: z.boolean().optional(),
     jobs: z.array(z.string().max(64)).max(3).default([]),
     attachments: z
       .array(z.object({ name: z.string().min(1).max(255), size: z.number(), text: z.string().max(MAX_FILE_TEXT) }))
@@ -101,7 +102,7 @@ app.delete("/api/conversations/:id", (req, res) => {
 async function handleMessage(req: Request, res: Response, existing?: Conversation) {
   const input = messageSchema.safeParse(req.body);
   if (!input.success) {
-    res.status(400).json({ error: `Write a message of up to 10,000 characters, with at most ${MAX_FILES} files.` });
+    res.status(400).json({ error: `Write a message of up to 20,000 characters, with at most ${MAX_FILES} files.` });
     return;
   }
   if (input.data.jobs.some((id) => !getExport(id))) {

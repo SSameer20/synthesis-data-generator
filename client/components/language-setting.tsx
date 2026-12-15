@@ -1,8 +1,7 @@
 "use client";
 
 import type { Language } from "@/lib/api";
-import { useI18n } from "@/lib/i18n";
-import { useSetLanguage } from "@/lib/navigation";
+import { useI18n, useSetLanguage } from "@/lib/i18n";
 
 /** Each language in its own words, so it can be found from the other one. */
 const LANGUAGES: Record<Language, string> = { en: "English", ar: "العربية" };

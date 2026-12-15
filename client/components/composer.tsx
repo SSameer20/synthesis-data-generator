@@ -380,7 +380,7 @@ export function Composer({ draftKey, placeholder, dir = "ltr", disabled = false,
           ref={input}
           autoFocus
           rows={1}
-          maxLength={10_000}
+          maxLength={20_000}
           aria-label={tr("Message")}
           aria-controls={mention ? "mentions" : undefined}
           aria-activedescendant={mention && matches.length > 0 ? `mention-${highlighted}` : undefined}

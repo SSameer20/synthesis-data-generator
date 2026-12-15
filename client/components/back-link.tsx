@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { Icon } from "./icons";
 
 /** A clear way back to the parent page. */
@@ -11,4 +12,3 @@ export function BackLink({ href, label }: { href: string; label: string }) {
     </Link>
   );
 }
-import { Link } from "@/lib/navigation";

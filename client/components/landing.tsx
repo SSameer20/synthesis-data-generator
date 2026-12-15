@@ -1,7 +1,7 @@
 "use client";
 
-import { useI18n } from "@/lib/i18n";
-import { Link, useSetLanguage } from "@/lib/navigation";
+import Link from "next/link";
+import { useI18n, useSetLanguage } from "@/lib/i18n";
 import { Icon, Logo } from "./icons";
 
 const CUSTOMERS = [

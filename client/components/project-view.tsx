@@ -1,9 +1,10 @@
 "use client";
 
+import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { errorMessage, fileDownloadUrl, filePage, getProject, getVersionSummary, projectPage, type ProjectDetail, type TableSummary, type VersionSummary } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
-import { Link, useRouter } from "@/lib/navigation";
 import { useShell } from "./app-shell";
 import { Icon } from "./icons";
 import { BackLink } from "./back-link";

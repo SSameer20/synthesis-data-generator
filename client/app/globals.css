@@ -698,6 +698,7 @@ textarea {
   border-radius: var(--radius-lg);
   content: "";
 }
+.domain-card.picked,
 .domain-card:hover {
   border-color: var(--primary);
 }

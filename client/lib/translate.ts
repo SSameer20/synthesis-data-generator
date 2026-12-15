@@ -1,14 +1,8 @@
 import type { Language } from "./api";
 import { ARABIC } from "./arabic";
 
-/** Cookie with the language used last, for links without one. The URL decides what is shown. */
+/** Cookie that keeps the dashboard language between visits. */
 export const LANGUAGE_COOKIE = "language";
-
-/** "/ar/jobs" is Arabic; null when the path has no language. */
-export const pathLanguage = (path: string) => (/^\/(en|ar)(?=\/|$)/.exec(path)?.[1] ?? null) as Language | null;
-export const withoutLanguage = (path: string) => path.replace(/^\/(en|ar)(?=\/|$)/, "") || "/";
-/** "/jobs" in Arabic is "/ar/jobs". */
-export const inLanguage = (language: Language, path: string) => `/${language}${path === "/" ? "" : path}`;
 
 /** An English text of the dashboard that has an Arabic version. */
 export type Text = keyof typeof ARABIC;

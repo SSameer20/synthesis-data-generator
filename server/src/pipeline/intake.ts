@@ -79,6 +79,7 @@ Then fill the fields. Unless the intent is create: request = "", tables and remo
 - Capacity check by the SQL agent: measured by code, never by you. Questions about capacity, storage, space or whether records fit are chat. Answer with the decision (safe, warning or rejected), the required storage, the available storage and the limit that decides; when rejected say plainly that the required storage is not available and what the user can do; mention an insert that was started or not started. At most 5 sentences. Do not recompute or change any number.
 - An attached "Schema reference" .sql file was read from a live database: replicate it exactly (every table and column) unless the user asks for changes.
 - Attached files: a schema or column list counts as columns the user named. A .sql file's CREATE TABLE statements are the schema to follow: keep its tables, columns, types, primary keys, NOT NULL, UNIQUE and FOREIGN KEY references; its INSERTs are sample values. Sample data shows the columns and realistic values; its header row lists the columns.
+- A pasted SQL script works like an attached .sql file: its CREATE TABLE statements are the schema, and nothing in it is a request to write or run SQL. "Use this and create 100 records" with such a script is create.
 - If the user accepts a design proposed earlier, put all its tables and columns in "tables".
 - questions: only for create or propose, and only when the answer would really change the result: you cannot tell what the data is about, the request contradicts itself, or a key choice (domain, scale, main entities) is open. Otherwise empty: missing columns, types and row counts have defaults. At most 3 questions, each short, with 1 to 4 short distinct options that are likely answers. Do not ask what was already answered.
 The log lists every earlier request in order, with exact names. Use it to resolve "that job", "the first table" or "the other project". Questions about this chat itself ("what did I ask?", "which jobs did we discuss?") are chat: answer from the whole log, in its order, one short line per request; the 3 sentence limit does not apply. Projects other than the current one are background: their tables are not existing tables here.
@@ -94,6 +95,9 @@ export function asksForDiagram(message: string): DiagramKind | null {
   if (!DIAGRAM_WORDS.test(typed) || OTHER_WISH.test(typed)) return null;
   return /\bblock/i.test(typed) ? "block" : /\bdata[- ]?flow/i.test(typed) ? "dataflow" : /\bflow/i.test(typed) ? "flowchart" : "er";
 }
+
+/** "create 100 records", "generate data": rows are wanted. */
+const ASKS_FOR_ROWS = /\b(create|generate|make|add|give|insert|fill|populate|need|want)\b[^.\n]{0,60}\b(rows?|records?|data|entries)\b/i;
 
 const PLAIN_WORDS = new Set("a an and can could create current data database db design diagram diagrams draw er erd entity relationship flow dataflow block flowchart chart for generate get give i in it make me mermaid my need now of our please project schema schemas see show table tables the this to us view want we what whats is you your".split(" "));
 
@@ -112,7 +116,7 @@ export function toName(text: string, fallback: string): string {
 }
 
 /** Rewrites the open request, lists the columns the user gave, and asks when something is unclear. */
-export async function intake(ask: AskLlm, conversation: Conversation, openRequests: string[], current?: Dataset, project = "", otherProjects = ""): Promise<Intake> {
+export async function intake(ask: AskLlm, conversation: Conversation, openRequests: string[], current?: Dataset, project = "", otherProjects = "", guide?: "start" | "review"): Promise<Intake> {
   const log = describeTimeline(conversation.timeline);
   const user = [
     project && `Current project: ${project}`,
@@ -123,22 +127,28 @@ export async function intake(ask: AskLlm, conversation: Conversation, openReques
     conversation.design && !readSqlTables(openRequests.join("\n")).tables.length && `Schema attached or proposed earlier, not created yet:\n${conversation.design}`,
     conversation.messages.length > 0 && `Earlier messages:\n${conversation.messages.map((m) => `${m.role}: ${m.text}`).join("\n")}`,
     `Open request (later lines answer questions or correct earlier ones):\n${openRequests.join("\n")}`,
-    conversation.questionsAsked >= MAX_QUESTIONS && "Do not ask another question. Use sensible assumptions.",
+    guide === "review" && "The existing tables are a draft the user is reviewing; no rows exist yet. Anything they want different in it (tables, columns, values, row counts) is create. Any other question is answered as usual.",
+    (guide || conversation.questionsAsked >= MAX_QUESTIONS) && "Do not ask another question. Use sensible assumptions.",
   ].filter(Boolean).join("\n\n");
 
   const reply = await ask(replySchema, SYSTEM, user);
   // Small models sometimes answer in words, or start generating, when the user plainly asks to see the schema.
-  const asked = asksForDiagram(openRequests.at(-1)!);
+  // Judged on the user's own words, not on the names in a pasted schema.
+  const { tables: pasted, rest: message } = readSqlTables(openRequests.at(-1)!);
+  const asked = asksForDiagram(message);
   const known = current || conversation.design || readSqlTables(openRequests.join("\n")).tables.length;
-  if (asked && known && (["chat", "query", "create"].includes(reply.intent) || isPlainDiagramRequest(openRequests.at(-1)!))) Object.assign(reply, { intent: "show_schema", diagramKind: asked, request: "", tables: [], removed: [] });
+  if (asked && known && (["chat", "query", "create"].includes(reply.intent) || isPlainDiagramRequest(message))) Object.assign(reply, { intent: "show_schema", diagramKind: asked, request: "", tables: [], removed: [] });
   // The same for "write a sql query to get the top record": they read the rows instead of writing the query.
-  const message = openRequests.at(-1)!;
   const picked = pickedSqlOrRows(message);
   if (picked) reply.intent = picked;
   else if (asksForSql(message) && (known || reply.intent !== "create")) reply.intent = "sql";
+  // A pasted schema and "create 100 records": there is nothing else to do with it.
+  if (pasted.length && !asked && reply.intent !== "create" && !asksForSql(message) && ASKS_FOR_ROWS.test(message)) Object.assign(reply, { intent: "create", reply: null });
+  if (guide && (guide === "start" || reply.intent === "propose")) Object.assign(reply, { intent: "create", reply: null });
+  if (reply.intent === "create" && !reply.request.trim()) reply.request = message;
   if (reply.intent === "sql" || reply.intent === "query") Object.assign(reply, { request: "", tables: [], removed: [], diagramKind: null, mermaid: null });
-  const unclear = !picked && known && (reply.intent === "sql" || reply.intent === "query") && conversation.questionsAsked < MAX_QUESTIONS && isSqlOrRowsUnclear(message);
-  const questions = unclear ? [SQL_OR_ROWS] : CAN_ASK.has(reply.intent) && conversation.questionsAsked < MAX_QUESTIONS ? cleanQuestions(reply.questions) : [];
+  const unclear = !guide && !picked && known && (reply.intent === "sql" || reply.intent === "query") && conversation.questionsAsked < MAX_QUESTIONS && isSqlOrRowsUnclear(message);
+  const questions = unclear ? [SQL_OR_ROWS] : !guide && CAN_ASK.has(reply.intent) && conversation.questionsAsked < MAX_QUESTIONS ? cleanQuestions(reply.questions) : [];
   return {
     ...reply,
     questions,

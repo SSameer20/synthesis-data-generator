@@ -116,6 +116,8 @@ export interface AssistantMessage {
   englishText?: string;
   /** With needs_input: questions with answers to pick from. */
   questions?: Question[];
+  /** In a guided chat, with needs_input: what the user is asked to confirm. */
+  guide?: "schema" | "sample" | "rows";
   result?: RunResult;
   /** Mermaid code. */
   diagram?: string;
@@ -154,6 +156,8 @@ export interface MessageInput {
   project?: string;
   /** A version of the tagged project, such as "v2". */
   version?: string;
+  /** Starts a guided chat: schema, sample rows and row count are confirmed in turn. */
+  guided?: boolean;
   /** Export job ids tagged with @, sent as context. */
   jobs?: string[];
   attachments: Attachment[];

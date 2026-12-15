@@ -1,9 +1,10 @@
 "use client";
 
+import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { useState } from "react";
 import { filePage, projectPage, type FileNode } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
-import { Link, usePath } from "@/lib/navigation";
 import { Icon } from "./icons";
 
 interface Props {
@@ -28,7 +29,7 @@ export function FileTree(props: Props) {
 
 function Folder({ node, selected, onRename, onDelete, onExport }: Props & { node: FileNode }) {
   const { tr } = useI18n();
-  const pathname = usePath();
+  const pathname = usePathname();
   const [open, setOpen] = useState(false);
   // Projects and their version folders have their own pages; other folders only open.
   const [project, version] = node.path.split("/");

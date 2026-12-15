@@ -10,6 +10,8 @@ import { nameProject } from "./pipeline/naming.js";
 import { runPipeline, type RunResult, type Step } from "./pipeline/orchestrator.js";
 import { answerCapacity, asksCapacity } from "./capacity/agent.js";
 import { describeExport, getExport } from "./etl/exports.js";
+import type { GuideStage } from "./pipeline/guide.js";
+import { keepSchemaOnly, readSqlTables } from "./pipeline/sql-tables.js";
 import { createLog, withLog, type Log, type LogEntry } from "./pipeline/log.js";
 import { createProject, DATA_DIR, projectExists, readLatestSchema } from "./pipeline/storage.js";
 import { shortText } from "./pipeline/timeline.js";
@@ -67,6 +69,8 @@ export interface AssistantMessage {
   questions?: Question[];
   /** Arabic replies only: a picked answer is sent to the pipeline as its English original. */
   englishQuestions?: Question[];
+  /** With needs_input in a guided chat: what the user is asked to confirm. */
+  guide?: GuideStage;
   result?: RunResult;
   /** Mermaid code. */
   diagram?: string;
@@ -92,6 +96,8 @@ export interface MessageInput {
   project?: string;
   /** A version of the tagged project (@project-v2). */
   version?: string;
+  /** Starts a guided chat: the user confirms the schema, sample rows and row count in turn. New chats only. */
+  guided?: boolean;
   /** Export job ids tagged with @. */
   jobs?: string[];
   attachments: { name: string; size: number; text: string }[];
@@ -220,7 +226,7 @@ export async function sendMessage(input: MessageInput, existing?: Conversation, 
   const log = createLog(project, replyId, (e) => earlyLog.push(e));
   for (const entry of waiting) log(...entry);
   // Space questions go to the capacity agent first; its measured facts become context for the reply.
-  const capacity = asksCapacity(english)
+  const capacity = asksCapacity(readSqlTables(keepSchemaOnly(english)).rest) // a pasted schema may have a "size" column
     ? await answerCapacity(ask, log, english, project).then(
         (a) => a.context,
         (error) => `Capacity check could not run: ${error instanceof Error ? error.message : String(error)}`,
@@ -253,7 +259,7 @@ export async function sendMessage(input: MessageInput, existing?: Conversation, 
     ...(input.project && input.version ? [`Tagged version ${input.version} of project ${input.project}: questions and records refer to this version.`] : []),
     ...attachments.map((a) => `Attached file "${a.name}":\n${a.text}`),
   ].join("\n\n");
-  void run(conversation, reply, prompt, files, ask, input.project ? input.version : undefined, describeOtherProjects(conversation, project));
+  void run(conversation, reply, prompt, files, ask, input.project ? input.version : undefined, describeOtherProjects(conversation, project), !existing && input.guided);
   return conversation;
 }
 
@@ -263,17 +269,20 @@ export class BusyError extends Error {
   }
 }
 
-async function run(conversation: Conversation, reply: AssistantMessage, prompt: string, files: { name: string; size: number }[], ask: AskLlm, version?: string, otherProjects?: string) {
+async function run(conversation: Conversation, reply: AssistantMessage, prompt: string, files: { name: string; size: number }[], ask: AskLlm, version?: string, otherProjects?: string, guided?: boolean) {
   let outcome: Partial<AssistantMessage>;
   try {
-    const result = await runPipeline({ project: reply.project, prompt, files, runId: reply.id, version, otherProjects }, ask, {
+    const result = await runPipeline({ project: reply.project, prompt, files, runId: reply.id, version, otherProjects, guided }, ask, {
       onStep: (step) => (reply.step = step),
       onLog: (entry) => {
         addActivity(reply.activity, entry);
         save();
       },
     });
-    if ("questions" in result) outcome = { status: "needs_input", text: result.question, questions: result.questions };
+    if ("guide" in result) {
+      const { question, questions, intro, guide, diagram, records, sql } = result;
+      outcome = { status: "needs_input", text: [intro, question].filter(Boolean).join("\n"), questions, guide, diagram, ...(records?.length && { records }), ...(sql && { sql }) };
+    } else if ("questions" in result) outcome = { status: "needs_input", text: result.question, questions: result.questions };
     else if ("reply" in result) outcome = { status: "replied", text: result.reply, diagram: result.diagram, ...(result.records?.length && { records: result.records }), ...(result.sql && { sql: result.sql }) };
     else outcome = { status: result.result.errors.length ? "partial" : "done", result: result.result, diagram: result.diagram };
   } catch (error) {
@@ -295,16 +304,18 @@ async function inArabic(reply: AssistantMessage, { text = "", questions = [] }: 
   });
   const schema = await readLatestSchema(reply.project).catch(() => undefined);
   const names = [...new Set([reply.project, ...(schema?.tables ?? []).flatMap((t) => [t.name, ...t.columns.map((c) => c.name)])])].slice(0, MAX_NAMES);
-  // With questions, the text is the questions joined.
-  const texts = questions.length ? questions.flatMap((q) => [q.question, ...q.options]) : [text];
+  // With questions, the text is the questions joined, after an introduction in a guided chat.
+  const intro = questions.length && text.endsWith(questionText(questions)) ? text.slice(0, -questionText(questions).length).trim() : "";
+  const texts = questions.length ? [...(intro && [intro]), ...questions.flatMap((q) => [q.question, ...q.options])] : [text];
   const arabic = await translateToArabic(withLog(ask, log, "translator"), log, texts, names);
   if (!questions.length) return { text: arabic[0], englishText: text };
+  const arabicIntro = intro && arabic.shift()!;
   const translated = questions.map((q) => {
     const [question, ...options] = arabic.splice(0, q.options.length + 1).map((t) => t.replace(/\s+/g, " "));
     // Two options with the same Arabic text could not be told apart.
     return new Set(options).size === options.length ? { question, options } : { question, options: q.options };
   });
-  return { text: questionText(translated), englishText: text, questions: translated, englishQuestions: questions };
+  return { text: [arabicIntro, questionText(translated)].filter(Boolean).join("\n"), englishText: text, questions: translated, englishQuestions: questions };
 }
 
 /** Keeps LLM and tool calls. Batches for the same columns of a file become one entry. */
