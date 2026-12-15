@@ -1,9 +1,9 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { errorMessage, getCapacity, getTargets, setTarget, startExport, toDatabaseName, type CapacityCheck, type TargetInput, type Targets } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
+import { useRouter } from "@/lib/navigation";
 import { CapacityCard } from "./capacity-card";
 import { Icon } from "./icons";
 

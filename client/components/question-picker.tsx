@@ -2,13 +2,14 @@
 
 import { useState } from "react";
 import { errorMessage, type Language, type Question } from "@/lib/api";
-import { CHAT_TEXT } from "@/lib/language";
+import { CHAT_TEXT, textFormat } from "@/lib/language";
 import { useI18n } from "@/lib/i18n";
 import { Icon } from "./icons";
 import { InlineCode } from "./inline-code";
 
 interface Props {
   questions: Question[];
+  /** Of the labels; each question keeps its own direction. */
   language: Language;
   disabled?: boolean;
   /** Sends the answers as the next message. */
@@ -57,7 +58,7 @@ export function QuestionPicker({ questions, language, disabled = false, onAnswer
       </header>
       {questions.map((q, i) => (
         <fieldset key={i} disabled={locked}>
-          <legend><InlineCode text={q.question} /></legend>
+          <legend {...textFormat(q.question)}><InlineCode text={q.question} /></legend>
           <div className="options">
             {q.options.map((option) => (
               <button type="button" key={option} className="option" aria-pressed={answers[i] === option} onClick={() => pick(i, option)}>

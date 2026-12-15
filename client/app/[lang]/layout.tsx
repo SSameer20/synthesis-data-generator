@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { AppShell } from "@/components/app-shell";
 import { LanguageProvider } from "@/lib/i18n";
 import { getLanguage } from "@/lib/server-language";
-import "./globals.css";
+import "../globals.css";
 
 export const metadata: Metadata = {
   title: { default: "Synthesis Data Generator", template: "%s · Synthesis" },

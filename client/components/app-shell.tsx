@@ -1,11 +1,10 @@
 "use client";
 
-import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { deleteConversation, deleteProject, errorMessage, filePage, projectPage, getConversations, getFiles, getJobs, renameExport, type ExportSummary, renameConversation, renameProject, type Attachment, type ConversationSummary, type FileNode, type Status } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
 import type { Text } from "@/lib/translate";
+import { Link, usePath, useRouter } from "@/lib/navigation";
 import { ConfirmDialog } from "./confirm-dialog";
 import { ExportDialog } from "./export-dialog";
 import { FileTree } from "./file-tree";
@@ -46,6 +45,9 @@ interface Shell {
   };
 }
 
+/** Outside the component, which starts anew when the language changes. Only the browser writes to it. */
+const savedDrafts = new Map<string, Draft>();
+
 const ShellContext = createContext<Shell | null>(null);
 export const useShell = () => useContext(ShellContext)!;
 
@@ -61,7 +63,7 @@ const STATUS: Record<Status, { shape: string; label: Text }> = {
 
 export function AppShell({ children }: { children: ReactNode }) {
   const { tr, msg } = useI18n();
-  const pathname = usePathname();
+  const pathname = usePath();
   const router = useRouter();
   const [files, setFiles] = useState<FileNode[] | null>(null);
   const [conversations, setConversations] = useState<ConversationSummary[] | null>(null);
@@ -76,7 +78,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [jobs, setJobs] = useState<ExportSummary[] | null>(null);
   const [open, setOpen] = useState({ chats: true, jobs: true, data: true });
   const [allChats, setAllChats] = useState(false);
-  const drafts = useRef(new Map<string, Draft>());
+  const drafts = useRef(savedDrafts);
 
   const refresh = useCallback(async () => {
     try {

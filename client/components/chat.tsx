@@ -1,11 +1,11 @@
 "use client";
 
-import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { errorMessage, filePage, getConversation, sendMessage, type Activity, type AssistantMessage, type Conversation, type MessageInput, type UserMessage } from "@/lib/api";
 import { formatDuration } from "@/lib/format";
 import { useI18n } from "@/lib/i18n";
 import { CHAT_TEXT, textFormat } from "@/lib/language";
+import { Link } from "@/lib/navigation";
 import { useShell } from "./app-shell";
 import { Composer } from "./composer";
 import { Diagram } from "./diagram";
@@ -16,7 +16,7 @@ import { QuestionPicker } from "./question-picker";
 const POLL_MS = 1000;
 
 export function Chat({ id }: { id: string }) {
-  const { msg } = useI18n();
+  const { language: page, msg } = useI18n();
   const { refresh, renames, projects, jobs } = useShell();
   const [conversation, setConversation] = useState<Conversation | null>(null);
   const [error, setError] = useState("");
@@ -57,10 +57,10 @@ export function Chat({ id }: { id: string }) {
     void refresh();
   }
 
-  // The chat follows the language of its latest message; each text keeps its own direction.
-  const language = last?.language ?? "en";
-  const t = CHAT_TEXT[language];
-  const decide = () => send({ text: t.decideMessage, attachments: [] });
+  // The page language decides the sides and the labels, so replies always start next to their icon. A text only sets its own direction.
+  const t = CHAT_TEXT[page];
+  // In the language of the chat, as the reply follows it.
+  const decide = () => send({ text: CHAT_TEXT[last?.language ?? "en"].decideMessage, attachments: [] });
   const questions = last?.status === "needs_input" ? last.questions ?? [] : [];
 
   const names = [...(conversation ? chatNames(conversation) : []), ...[...projects, ...jobs.map((j) => j.name)].filter(isDistinct)];
@@ -69,7 +69,7 @@ export function Chat({ id }: { id: string }) {
     <KeyNames names={names}>
     <section className="chat">
       <div className="chat-scroll">
-        <div className="messages" dir={t.dir}>
+        <div className="messages">
           {error && <p className="notice error">{msg(error)}</p>}
           {conversation?.messages.map((m) =>
             m.role === "user" ? (
@@ -82,7 +82,7 @@ export function Chat({ id }: { id: string }) {
         </div>
       </div>
       {questions.length > 0 && (
-        <QuestionPicker key={last!.id} language={language} questions={questions} disabled={running} onAnswer={(text) => send({ text, attachments: [] })} onDecide={decide} />
+        <QuestionPicker key={last!.id} language={page} questions={questions} disabled={running} onAnswer={(text) => send({ text, attachments: [] })} onDecide={decide} />
       )}
       {conversation && (
         <Composer
@@ -118,7 +118,7 @@ function UserBubble({ message }: { message: UserMessage }) {
 }
 
 function Reply({ message, onDecide }: { message: AssistantMessage; onDecide?: () => Promise<void> }) {
-  const { tr, msg, time } = useI18n();
+  const { language: page, tr, msg, time } = useI18n();
   const { status, result, project, activity } = message;
   const [error, setError] = useState("");
   const tokens = activity.reduce((sum, a) => sum + (a.tokens ?? 0), 0);
@@ -129,8 +129,8 @@ function Reply({ message, onDecide }: { message: AssistantMessage; onDecide?: ()
   return (
     <article className="reply" aria-label="Synthesis">
       <span className="brand-mark"><Logo /></span>
-      <div className="reply-body" lang={language} dir={t.dir}>
-        <div aria-live="polite" className="reply-text">
+      <div className="reply-body">
+        <div aria-live="polite" lang={language} dir={t.dir}>
           {status === "running" && <p className="working"><span className="spinner" />{t.steps[message.step]}</p>}
           {message.text && <p {...textFormat(message.text)} className={failed ? "error-text" : ""}><InlineCode text={message.text} /></p>}
           {result && <p>{status === "partial" ? <>{t.partial} <bdi dir="ltr"><InlineCode text={result.errors[0]} /></bdi></> : <InlineCode text={t.created(`${project} ${result.version}`)} />}</p>}
@@ -140,7 +140,7 @@ function Reply({ message, onDecide }: { message: AssistantMessage; onDecide?: ()
             {result.tables.map((table) => (
               <li key={table.name}>
                 <Link href={filePage(`${project}/${result.version}/${table.name}.csv`)}>
-                  <bdi>{table.name}</bdi><span className="muted">{t.rows(table.writtenRows)}</span>
+                  <bdi>{table.name}</bdi><bdi className="muted">{t.rows(table.writtenRows)}</bdi>
                 </Link>
               </li>
             ))}
@@ -149,7 +149,7 @@ function Reply({ message, onDecide }: { message: AssistantMessage; onDecide?: ()
         {message.diagram && <div className="reply-diagram" dir="ltr"><Diagram code={message.diagram} /></div>}
         {message.records?.map((r) => (
           <div className="records" key={r.table}>
-            <p className="records-title"><Icon name="table" /><bdi>{r.table}</bdi><span className="muted"> · {t.rowsOf(r.rows.length, r.matched)}</span></p>
+            <p className="records-title"><Icon name="table" /><bdi>{r.table}</bdi><span className="muted"> · <bdi>{t.rowsOf(r.rows.length, r.matched)}</bdi></span></p>
             <div className="records-scroll" dir="ltr">
               <table>
                 <thead><tr>{r.columns.map((c) => <th key={c}>{c}</th>)}</tr></thead>
@@ -166,7 +166,7 @@ function Reply({ message, onDecide }: { message: AssistantMessage; onDecide?: ()
           <details className="activity">
             <summary>
               <Icon name="chevron" className="chevron" />
-              <span>{t.activity(activity.length, tokens)}{message.finishedAt && t.comma}</span>
+              <span>{tr("{steps} steps, {tokens} tokens", { steps: activity.length, tokens: tokens.toLocaleString("en") })}{message.finishedAt && CHAT_TEXT[page].comma}</span>
               {message.finishedAt && <bdi>{formatDuration(Date.parse(message.finishedAt) - Date.parse(message.time))}</bdi>}
             </summary>
             <ol dir="ltr">{activity.map((a, i) => <ActivityRow key={i} activity={a} />)}</ol>

@@ -1,9 +1,9 @@
 "use client";
 
-import Link from "next/link";
 import type { Activity } from "@/lib/api";
 import { formatDuration } from "@/lib/format";
 import { useI18n } from "@/lib/i18n";
+import { Link } from "@/lib/navigation";
 import { Icon } from "./icons";
 
 const AGENTS: Record<string, string> = { sql: "SQL agent", etl: "ETL agent" };

@@ -1,11 +1,10 @@
 "use client";
 
-import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { getSettings, sendMessage } from "@/lib/api";
 import { DOMAINS } from "@/lib/domains";
 import { useI18n } from "@/lib/i18n";
+import { Link, useRouter } from "@/lib/navigation";
 import { useShell } from "./app-shell";
 import { Composer, type ComposerHandle } from "./composer";
 import { Icon } from "./icons";
