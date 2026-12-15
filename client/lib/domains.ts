@@ -1,14 +1,15 @@
 import type { IconName } from "@/components/icons";
 import type { Domain } from "./api";
+import type { Text } from "./translate";
 
 interface DomainInfo {
-  name: string;
+  name: Text;
   icon: IconName;
-  title: string;
+  title: Text;
   /** A few sample rows drawn on the card, as the first starter would produce them. */
-  preview: { file: string; badge: string; rows: { value: string; status: string; tone: "good" | "warn" | "bad" }[] };
+  preview: { file: string; badge: Text; rows: { value: string; status: string; tone: "good" | "warn" | "bad" }[] };
   /** Ready requests for the message box. */
-  starters: { label: string; prompt: string }[];
+  starters: { label: Text; prompt: Text }[];
 }
 
 /** Shown as cards on the start page; the server recognizes the same domains in generated data. */
@@ -91,4 +92,4 @@ export const DOMAINS: Record<Exclude<Domain, "general">, DomainInfo> = {
   },
 };
 
-export const domainInfo = (domain: Domain): { name: string; icon: IconName } => (domain === "general" ? { name: "General data", icon: "data" } : DOMAINS[domain]);
+export const domainInfo = (domain: Domain): { name: Text; icon: IconName } => (domain === "general" ? { name: "General data", icon: "data" } : DOMAINS[domain]);

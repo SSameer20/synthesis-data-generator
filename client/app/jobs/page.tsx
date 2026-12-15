@@ -1,7 +1,7 @@
-import type { Metadata } from "next";
 import { JobsView } from "@/components/jobs-view";
+import { titled } from "@/lib/server-language";
 
-export const metadata: Metadata = { title: "Jobs" };
+export const generateMetadata = () => titled("Jobs");
 
 export default function JobsPage() {
   return <JobsView />;

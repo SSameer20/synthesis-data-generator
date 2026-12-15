@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { errorMessage, getDatabases, getProject, getSchemaReference, getTargets, uploadAttachment, type MessageInput, type Targets } from "@/lib/api";
-import { formatTime } from "@/lib/format";
+import { useI18n } from "@/lib/i18n";
 import { textFormat } from "@/lib/language";
 import { useShell, type Draft } from "./app-shell";
 import { Icon } from "./icons";
@@ -91,6 +91,7 @@ interface Props {
 
 /** The message box. Typing @ opens the project list; + adds files. */
 export function Composer({ draftKey, placeholder, dir = "ltr", disabled = false, onSend, handle }: Props) {
+  const { tr, msg, time } = useI18n();
   const { projects, jobs, drafts, renames } = useShell();
   const [draft, setDraftState] = useState<Draft>(() => drafts.current.get(draftKey) ?? { text: "", attachments: [] });
   const [mention, setMention] = useState<{ start: number; end: number; query: string } | null>(null);
@@ -164,40 +165,40 @@ export function Composer({ draftKey, placeholder, dir = "ltr", disabled = false,
   }, [versionProject, versions]);
 
   let matches: Mention[] = [];
-  let empty = "No projects or jobs yet.";
+  let empty = tr("No projects or jobs yet.");
   if (mention && dbQuery !== undefined) {
     if (connectionPart === undefined) {
-      empty = targets ? "No saved connections. Add one in Settings." : "Loading connections…";
+      empty = tr(targets ? "No saved connections. Add one in Settings." : "Loading connections…");
       matches = (targets?.connections ?? [])
         .filter((c) => c.name.toLowerCase().includes(dbQuery.toLowerCase()))
-        .map((c) => ({ kind: "connection", key: `c:${c.id}`, label: `db:${c.name}`, value: c.id, detail: `${c.dialect} · pick a database` }));
+        .map((c) => ({ kind: "connection", key: `c:${c.id}`, label: `db:${c.name}`, value: c.id, detail: `${c.dialect} · ${tr("pick a database")}` }));
     } else if (!connection) {
-      empty = targets ? `No connection named "${connectionPart}".` : "Loading connections…";
+      empty = targets ? tr('No connection named "{name}".', { name: connectionPart }) : tr("Loading connections…");
     } else {
       const list = databases[connection.id];
       const dbText = dbQuery.slice(dbQuery.indexOf("/") + 1).toLowerCase();
-      empty = list === "error" ? "Cannot list databases on this connection." : list ? "No matching databases." : "Loading databases…";
+      empty = tr(list === "error" ? "Cannot list databases on this connection." : list ? "No matching databases." : "Loading databases…");
       matches = (Array.isArray(list) ? list : [])
         .filter((d) => d.toLowerCase().includes(dbText))
-        .map((d) => ({ kind: "database", key: `d:${connection.id}/${d}`, label: `db:${connection.name}/${d}`, value: `${connection.id}/${d}`, extra: `${connection.name}/${d}`, detail: "replicate schema" }));
+        .map((d) => ({ kind: "database", key: `d:${connection.id}/${d}`, label: `db:${connection.name}/${d}`, value: `${connection.id}/${d}`, extra: `${connection.name}/${d}`, detail: tr("replicate schema") }));
     }
   } else if (mention && versionProject) {
     const rest = query.slice(versionProject.length + 1);
     const list = versions[versionProject];
-    empty = list ? `No matching versions or jobs in ${versionProject}.` : "Loading versions…";
+    empty = list ? tr("No matching versions or jobs in {name}.", { name: versionProject }) : tr("Loading versions…");
     matches = [
-      ...(list ?? []).filter((v) => v.toLowerCase().includes(rest)).map((v): Mention => ({ kind: "version", key: `v:${versionProject}/${v}`, label: `${versionProject}-${v}`, value: v, extra: versionProject, detail: "version" })),
+      ...(list ?? []).filter((v) => v.toLowerCase().includes(rest)).map((v): Mention => ({ kind: "version", key: `v:${versionProject}/${v}`, label: `${versionProject}-${v}`, value: v, extra: versionProject, detail: tr("version") })),
       ...jobs
         .filter((j) => j.project === versionProject && `${j.name} ${j.version}`.toLowerCase().includes(rest) && !draft.jobs?.some((t) => t.id === j.id))
-        .map((j): Mention => ({ kind: "job", key: `j:${j.id}`, label: j.name, value: j.id, detail: `${j.status} · ${formatTime(j.startedAt)}` })),
+        .map((j): Mention => ({ kind: "job", key: `j:${j.id}`, label: j.name, value: j.id, detail: `${msg(j.status)} · ${time(j.startedAt)}` })),
     ];
   } else if (mention) {
     matches = [
-      ...projects.filter((p) => p.toLowerCase().includes(query)).map((p): Mention => ({ kind: "project", key: `p:${p}`, label: p, value: p, detail: "type - for versions" })),
+      ...projects.filter((p) => p.toLowerCase().includes(query)).map((p): Mention => ({ kind: "project", key: `p:${p}`, label: p, value: p, detail: tr("type - for versions") })),
       ...jobs
         .filter((j) => j.name.toLowerCase().includes(query) && !draft.jobs?.some((t) => t.id === j.id))
-        .map((j): Mention => ({ kind: "job", key: `j:${j.id}`, label: j.name, value: j.id, detail: `${j.status} · ${formatTime(j.startedAt)}` })),
-      ...("db:".startsWith(query) ? [{ kind: "hint", key: "h:db", label: "db:", value: "db:", detail: "a saved database, to replicate its schema" } as Mention] : []),
+        .map((j): Mention => ({ kind: "job", key: `j:${j.id}`, label: j.name, value: j.id, detail: `${msg(j.status)} · ${time(j.startedAt)}` })),
+      ...("db:".startsWith(query) ? [{ kind: "hint", key: "h:db", label: "db:", value: "db:", detail: tr("a saved database, to replicate its schema") } as Mention] : []),
     ];
   }
   matches = matches.slice(0, MAX_MATCHES);
@@ -258,7 +259,7 @@ export function Composer({ draftKey, placeholder, dir = "ltr", disabled = false,
     setBusy("reading");
     try {
       const current = drafts.current.get(draftKey)?.attachments ?? [];
-      if (current.length >= MAX_FILES) throw new Error(`Add at most ${MAX_FILES} files.`);
+      if (current.length >= MAX_FILES) throw new Error(tr("Add at most {n} files.", { n: MAX_FILES }));
       const { name, size, text: schema, truncated } = await getSchemaReference(connectionId, rest.join("/"));
       const typed = drafts.current.get(draftKey)?.text ?? "";
       // Only kept while its tag is still in the box.
@@ -278,7 +279,7 @@ export function Composer({ draftKey, placeholder, dir = "ltr", disabled = false,
     setBusy("reading");
     try {
       for (const file of files) {
-        if ((drafts.current.get(draftKey)?.attachments.length ?? 0) >= MAX_FILES) throw new Error(`Add at most ${MAX_FILES} files.`);
+        if ((drafts.current.get(draftKey)?.attachments.length ?? 0) >= MAX_FILES) throw new Error(tr("Add at most {n} files.", { n: MAX_FILES }));
         const attachment = await uploadAttachment(file);
         setDraft({ attachments: [...(drafts.current.get(draftKey)?.attachments ?? []), attachment] });
       }
@@ -299,7 +300,7 @@ export function Composer({ draftKey, placeholder, dir = "ltr", disabled = false,
       const tokens = tagTokens(draft);
       const text = withoutTags(draft.text, tokens);
       // A message of only tags, such as "@shop-v2", still needs some text.
-      const fallback = draft.attachments.some((a) => a.tag) ? "Replicate the attached schema with realistic test data." : draft.text.trim();
+      const fallback = draft.attachments.some((a) => a.tag) ? tr("Replicate the attached schema with realistic test data.") : draft.text.trim();
       await onSend({ text: text || (draft.jobs?.length && !draft.project ? "" : fallback), project: draft.project, version: draft.project ? draft.version : undefined, jobs: draft.jobs?.map((j) => j.id), attachments: draft.attachments.map(({ tag: _tag, ...a }) => a) });
       setDraft({ text: "", project: undefined, version: undefined, jobs: undefined, attachments: [] });
       setMention(null);
@@ -343,29 +344,29 @@ export function Composer({ draftKey, placeholder, dir = "ltr", disabled = false,
       }}
     >
       {mention && (matches.length > 0 || mention.query === "" || dbQuery !== undefined || !!versionProject) && (
-        <ul className="mentions" id="mentions" role="listbox" aria-label="Projects, versions, jobs and databases">
+        <ul className="mentions" id="mentions" role="listbox" aria-label={tr("Projects, versions, jobs and databases")}>
           {matches.map((m, i) => (
             // Mouse down, not click, so the text box keeps its focus.
             <li key={m.key} id={`mention-${i}`} role="option" aria-selected={i === highlighted} onMouseEnter={() => setHighlighted(i)} onMouseDown={(e) => { e.preventDefault(); tag(m); }}>
-              <Icon name={m.kind === "job" ? "jobs" : m.kind === "connection" || m.kind === "database" || m.kind === "hint" ? "database" : m.kind === "version" ? "file" : "data"} /><span className="ellipsis">{m.label}</span>
+              <Icon name={m.kind === "job" ? "jobs" : m.kind === "connection" || m.kind === "database" || m.kind === "hint" ? "database" : m.kind === "version" ? "file" : "data"} /><span className="ellipsis" dir="ltr">{m.label}</span>
               {m.detail && <span className="mention-detail">{m.detail}</span>}
             </li>
           ))}
           {matches.length === 0 && <li className="hint">{empty}</li>}
         </ul>
       )}
-      {error && <p className="error-text composer-error" role="alert">{error}</p>}
+      {error && <p className="error-text composer-error" role="alert">{msg(error)}</p>}
       {draft.attachments.some((a) => !a.tag) && (
         <div className="chips">
           {draft.attachments.map((a, i) => !a.tag && (
-            <span className="chip" key={i}><Icon name="file" />{a.name}{a.truncated && <span className="muted">(only the first part fits)</span>}
-              <button type="button" aria-label={`Remove ${a.name}`} onClick={() => setDraft({ attachments: draft.attachments.filter((_, j) => j !== i) })}><Icon name="close" /></button>
+            <span className="chip" key={i}><Icon name="file" />{a.name}{a.truncated && <span className="muted">{tr("(only the first part fits)")}</span>}
+              <button type="button" aria-label={tr("Remove {name}", { name: a.name })} onClick={() => setDraft({ attachments: draft.attachments.filter((_, j) => j !== i) })}><Icon name="close" /></button>
             </span>
           ))}
         </div>
       )}
       <div className="bar">
-        <button type="button" className="round add" aria-label="Add files" title="Add sql, json, csv, xlsx, txt or pdf files" disabled={busy !== null} onClick={() => picker.current?.click()}>
+        <button type="button" className="round add" aria-label={tr("Add files")} title={tr("Add sql, json, csv, xlsx, txt or pdf files")} disabled={busy !== null} onClick={() => picker.current?.click()}>
           {busy === "reading" ? <span className="spinner" /> : <Icon name="plus" />}
         </button>
         <input ref={picker} type="file" hidden multiple accept={FILE_TYPES} onChange={(e) => { void addFiles([...e.target.files!]); e.target.value = ""; }} />
@@ -380,7 +381,7 @@ export function Composer({ draftKey, placeholder, dir = "ltr", disabled = false,
           autoFocus
           rows={1}
           maxLength={10_000}
-          aria-label="Message"
+          aria-label={tr("Message")}
           aria-controls={mention ? "mentions" : undefined}
           aria-activedescendant={mention && matches.length > 0 ? `mention-${highlighted}` : undefined}
           placeholder={placeholder}
@@ -393,7 +394,7 @@ export function Composer({ draftKey, placeholder, dir = "ltr", disabled = false,
           onScroll={(e) => mirror.current && (mirror.current.scrollTop = e.currentTarget.scrollTop)}
         />
         </div>
-        <button className="round send" aria-label={disabled ? "Wait for the reply to finish" : "Send"} title={disabled ? "Wait for the reply to finish" : undefined} disabled={!canSend}>
+        <button className="round send" aria-label={tr(disabled ? "Wait for the reply to finish" : "Send")} title={disabled ? tr("Wait for the reply to finish") : undefined} disabled={!canSend}>
           {disabled ? <span className="spinner" /> : <Icon name="send" />}
         </button>
       </div>

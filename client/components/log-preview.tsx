@@ -3,6 +3,7 @@
 import { Fragment, useEffect, useState } from "react";
 import { errorMessage, getLogs, type LogEntry } from "@/lib/api";
 import { formatDuration } from "@/lib/format";
+import { useI18n } from "@/lib/i18n";
 import { FileHeader } from "./file-header";
 import { Icon } from "./icons";
 
@@ -40,6 +41,7 @@ function formatBlock(value: unknown): string {
 const isShort = (value: unknown) => value === null || typeof value !== "object" && String(value).length <= 60 && !String(value).startsWith("{");
 
 export function LogPreview({ path }: { path: string }) {
+  const { tr, msg } = useI18n();
   const [entries, setEntries] = useState<LogEntry[] | null>(null);
   const [error, setError] = useState("");
   const [reload, setReload] = useState(0);
@@ -67,16 +69,16 @@ export function LogPreview({ path }: { path: string }) {
   }
 
   const sum = (key: string) => entries?.reduce((total, e) => total + Number(e.data[key] ?? 0), 0) ?? 0;
-  const detail = `${number(entries?.length)} entries, ${number(sum("inputTokens"))} input tokens, ${number(sum("outputTokens"))} output tokens. Newest first.`;
+  const detail = tr("{entries} entries, {input} input tokens, {output} output tokens. Newest first.", { entries: number(entries?.length), input: number(sum("inputTokens")), output: number(sum("outputTokens")) });
 
   return (
     <section className="file-view">
-      <FileHeader path={path} detail={entries ? detail : error ? "" : "Loading"}>
-        <button className="button" onClick={() => setReload(reload + 1)}>Refresh</button>
+      <FileHeader path={path} detail={entries ? detail : error ? "" : tr("Loading")}>
+        <button className="button" onClick={() => setReload(reload + 1)}>{tr("Refresh")}</button>
       </FileHeader>
-      {error && <p className="notice error">{error}</p>}
+      {error && <p className="notice error">{msg(error)}</p>}
       {entries && (
-        <div className="table-wrap" tabIndex={0} aria-label="Log entries">
+        <div className="table-wrap" tabIndex={0} dir="ltr" lang="en" aria-label={tr("Log entries")}>
           <table className="log">
             <thead>
               <tr><th /><th>Date &amp; time</th><th>Event</th><th>Agent</th><th>Tool or model</th><th className="number">Input tokens</th><th className="number">Output tokens</th><th className="number">Duration</th></tr>

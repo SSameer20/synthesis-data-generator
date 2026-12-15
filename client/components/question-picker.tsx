@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { errorMessage, type Language, type Question } from "@/lib/api";
 import { CHAT_TEXT } from "@/lib/language";
+import { useI18n } from "@/lib/i18n";
 import { Icon } from "./icons";
 import { InlineCode } from "./inline-code";
 
@@ -21,6 +22,7 @@ export function QuestionPicker({ questions, language, disabled = false, onAnswer
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
   const [hidden, setHidden] = useState(false);
+  const { msg } = useI18n();
   if (hidden) return null;
   const t = CHAT_TEXT[language];
 
@@ -48,7 +50,7 @@ export function QuestionPicker({ questions, language, disabled = false, onAnswer
   const locked = disabled || sending;
 
   return (
-    <section className="questions" lang={language} dir={t.dir} aria-label="Questions from Synthesis">
+    <section className="questions" lang={language} dir={t.dir} aria-label={t.questions}>
       <header>
         <span>{questions.length === 1 ? t.pickOne : t.pickMany(questions.length)}</span>
         <button type="button" className="icon-button" aria-label={t.hide} title={t.hide} onClick={() => setHidden(true)}><Icon name="close" /></button>
@@ -69,7 +71,7 @@ export function QuestionPicker({ questions, language, disabled = false, onAnswer
         {sending ? <span className="muted"><span className="spinner" /> {t.sending}</span> : <span className="muted">{t.answered(answers.filter(Boolean).length, questions.length)}</span>}
         <button type="button" className="text-button" disabled={locked} onClick={() => void submit(onDecide)}>{t.decide}</button>
       </footer>
-      {error && <p className="error-text" role="alert">{error}</p>}
+      {error && <p className="error-text" role="alert">{msg(error)}</p>}
     </section>
   );
 }

@@ -4,6 +4,8 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { deleteConversation, deleteProject, errorMessage, filePage, projectPage, getConversations, getFiles, getJobs, renameExport, type ExportSummary, renameConversation, renameProject, type Attachment, type ConversationSummary, type FileNode, type Status } from "@/lib/api";
+import { useI18n } from "@/lib/i18n";
+import type { Text } from "@/lib/translate";
 import { ConfirmDialog } from "./confirm-dialog";
 import { ExportDialog } from "./export-dialog";
 import { FileTree } from "./file-tree";
@@ -47,7 +49,7 @@ interface Shell {
 const ShellContext = createContext<Shell | null>(null);
 export const useShell = () => useContext(ShellContext)!;
 
-const STATUS: Record<Status, { shape: string; label: string }> = {
+const STATUS: Record<Status, { shape: string; label: Text }> = {
   running: { shape: "circle", label: "In progress" },
   needs_input: { shape: "triangle", label: "Waiting for your answer" },
   replied: { shape: "star", label: "Done" },
@@ -58,6 +60,7 @@ const STATUS: Record<Status, { shape: string; label: string }> = {
 };
 
 export function AppShell({ children }: { children: ReactNode }) {
+  const { tr, msg } = useI18n();
   const pathname = usePathname();
   const router = useRouter();
   const [files, setFiles] = useState<FileNode[] | null>(null);
@@ -121,8 +124,8 @@ export function AppShell({ children }: { children: ReactNode }) {
   }
 
   function projectNameIssue(name: string) {
-    if (projects.some((p) => p !== renaming && p.toLowerCase() === name.toLowerCase())) return "A project with this name already exists.";
-    if (!PROJECT_NAME.test(name)) return "Use up to 64 letters, numbers, spaces, hyphens or underscores.";
+    if (projects.some((p) => p !== renaming && p.toLowerCase() === name.toLowerCase())) return tr("A project with this name already exists.");
+    if (!PROJECT_NAME.test(name)) return tr("Use up to 64 letters, numbers, spaces, hyphens or underscores.");
   }
 
   async function saveChatName(id: string, name: string) {
@@ -173,74 +176,74 @@ export function AppShell({ children }: { children: ReactNode }) {
       }}
     >
       <div className={`shell ${collapsed ? "collapsed" : ""}`}>
-        <a className="skip-link" href="#main">Skip to content</a>
+        <a className="skip-link" href="#main">{tr("Skip to content")}</a>
         <aside className="sidebar">
           <div className="brand">
-            <Link href="/" aria-label="Synthesis, new chat"><span className="brand-mark"><Logo /></span><span className="label">Synthesis</span></Link>
-            <button className="icon-button" aria-label={collapsed ? "Open sidebar" : "Collapse sidebar"} aria-expanded={!collapsed} onClick={() => setCollapsed(!collapsed)}>
+            <Link href="/" aria-label={tr("Synthesis, new chat")}><span className="brand-mark"><Logo /></span><span className="label">Synthesis</span></Link>
+            <button className="icon-button" aria-label={tr(collapsed ? "Open sidebar" : "Collapse sidebar")} aria-expanded={!collapsed} onClick={() => setCollapsed(!collapsed)}>
               <Icon name="panel" />
             </button>
           </div>
-          <Link href="/" className="new-chat" title="New chat"><span className="label">New chat</span><Icon name="plus" /></Link>
+          <Link href="/" className="new-chat" title={tr("New chat")}><span className="label">{tr("New chat")}</span><Icon name="plus" /></Link>
 
-          <nav className="sections" aria-label="Main">
-            {error && <p className="hint error-text label">{error}</p>}
-            <SectionButton icon="chat" title="Chats" open={open.chats} onClick={() => toggle("chats")} />
+          <nav className="sections" aria-label={tr("Main")}>
+            {error && <p className="hint error-text label">{msg(error)}</p>}
+            <SectionButton icon="chat" title={tr("Chats")} open={open.chats} onClick={() => toggle("chats")} />
             {open.chats && (
               <ul className="branch chats">
                 {shownChats.map((c) => (
                   <li key={c.id} className="tree-row">
                     <Link href={`/${c.id}`} className={pathname === `/${c.id}` ? "active" : ""} aria-current={pathname === `/${c.id}` ? "page" : undefined} title={c.title}>
-                      <span className={`shape ${STATUS[c.status].shape}`} role="img" aria-label={STATUS[c.status].label} title={STATUS[c.status].label} />
+                      <span className={`shape ${STATUS[c.status].shape}`} role="img" aria-label={tr(STATUS[c.status].label)} title={tr(STATUS[c.status].label)} />
                       <span className="ellipsis" dir="auto"><InlineCode text={c.title} /></span>
                     </Link>
                     <span className="row-actions">
-                      <button title="Rename" aria-label={`Rename ${c.title}`} onClick={() => setRenamingChat(c)}><Icon name="pen" /></button>
-                      <button className="delete" title="Delete" aria-label={`Delete ${c.title}`} onClick={() => setDeleting({ kind: "chat", chat: c })}><Icon name="trash" /></button>
+                      <button title={tr("Rename")} aria-label={tr("Rename {name}", { name: c.title })} onClick={() => setRenamingChat(c)}><Icon name="pen" /></button>
+                      <button className="delete" title={tr("Delete")} aria-label={tr("Delete {name}", { name: c.title })} onClick={() => setDeleting({ kind: "chat", chat: c })}><Icon name="trash" /></button>
                     </span>
                   </li>
                 ))}
                 {conversations && conversations.length > RECENT_CHATS && (
-                  <li><button className="show-all" aria-expanded={allChats} onClick={() => setAllChats(!allChats)}>{allChats ? "Show fewer" : `Show all ${conversations.length}`}</button></li>
+                  <li><button className="show-all" aria-expanded={allChats} onClick={() => setAllChats(!allChats)}>{allChats ? tr("Show fewer") : tr("Show all {n}", { n: conversations.length })}</button></li>
                 )}
-                {conversations?.length === 0 && <li className="hint">No chats yet.</li>}
+                {conversations?.length === 0 && <li className="hint">{tr("No chats yet.")}</li>}
               </ul>
             )}
             <hr />
-            <SectionButton icon="data" title="Data" open={open.data} onClick={() => toggle("data")} />
+            <SectionButton icon="data" title={tr("Data")} open={open.data} onClick={() => toggle("data")} />
             {open.data && (
               <div className="branch tree">
                 <FileTree nodes={files ?? []} selected={selected} onRename={setRenaming} onDelete={(project) => setDeleting({ kind: "project", project })} onExport={(project, version) => setExporting({ project, version })} />
-                {files?.length === 0 && <p className="hint">No datasets yet.</p>}
+                {files?.length === 0 && <p className="hint">{tr("No datasets yet.")}</p>}
               </div>
             )}
             <hr />
-            <SectionButton icon="jobs" title="Jobs" open={open.jobs} onClick={() => toggle("jobs")} />
+            <SectionButton icon="jobs" title={tr("Jobs")} open={open.jobs} onClick={() => toggle("jobs")} />
             {open.jobs && (
               <ul className="branch chats jobs-branch">
                 {recentJobs.map((j) => {
                   const href = `/exports/${j.id}`;
                   return (
                   <li key={j.id} className="tree-row">
-                    <Link href={href} className={pathname === href ? "active" : ""} aria-current={pathname === href ? "page" : undefined} title={`${j.name} → ${j.target.label} · ${STATUS[j.status].label}`}>
-                      <span className={`shape ${STATUS[j.status].shape}`} role="img" aria-label={STATUS[j.status].label} />
-                      <span className="ellipsis">{j.name}</span>
+                    <Link href={href} className={pathname === href ? "active" : ""} aria-current={pathname === href ? "page" : undefined} title={`${j.name} → ${j.target.label} · ${tr(STATUS[j.status].label)}`}>
+                      <span className={`shape ${STATUS[j.status].shape}`} role="img" aria-label={tr(STATUS[j.status].label)} />
+                      <span className="ellipsis" dir="auto">{j.name}</span>
                       <span className="job-kind">{j.target.database}</span>
                     </Link>
                     <span className="row-actions">
-                      <button title="Rename" aria-label={`Rename ${j.name}`} onClick={() => setRenamingJob(j)}><Icon name="pen" /></button>
+                      <button title={tr("Rename")} aria-label={tr("Rename {name}", { name: j.name })} onClick={() => setRenamingJob(j)}><Icon name="pen" /></button>
                     </span>
                   </li>
                   );
                 })}
-                {jobs && recentJobs.length === 0 && <li className="hint">No exports yet.</li>}
-                <li><Link href="/jobs" className={`all-jobs ${pathname === "/jobs" ? "active" : ""}`}>All jobs</Link></li>
+                {jobs && recentJobs.length === 0 && <li className="hint">{tr("No exports yet.")}</li>}
+                <li><Link href="/jobs" className={`all-jobs ${pathname === "/jobs" ? "active" : ""}`}>{tr("All jobs")}</Link></li>
               </ul>
             )}
           </nav>
 
-          <Link href="/settings" className={`section-button ${pathname === "/settings" ? "active" : ""}`} title="Settings">
-            <Icon name="settings" /><span className="label">Settings</span>
+          <Link href="/settings" className={`section-button ${pathname === "/settings" ? "active" : ""}`} title={tr("Settings")}>
+            <Icon name="settings" /><span className="label">{tr("Settings")}</span>
           </Link>
         </aside>
         <main className="main" id="main" tabIndex={-1}>{children}</main>
@@ -252,7 +255,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         <RenameDialog
           kind="chat"
           current={renamingChat.title}
-          validate={(name) => (name.length > MAX_CHAT_NAME ? `Use up to ${MAX_CHAT_NAME} characters.` : undefined)}
+          validate={(name) => (name.length > MAX_CHAT_NAME ? tr("Use up to {n} characters.", { n: MAX_CHAT_NAME }) : undefined)}
           onSave={(name) => saveChatName(renamingChat.id, name)}
           onClose={() => setRenamingChat(null)}
         />
@@ -261,7 +264,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         <RenameDialog
           kind="job"
           current={renamingJob.name}
-          validate={(name) => (name.length > MAX_CHAT_NAME ? `Use up to ${MAX_CHAT_NAME} characters.` : undefined)}
+          validate={(name) => (name.length > MAX_CHAT_NAME ? tr("Use up to {n} characters.", { n: MAX_CHAT_NAME }) : undefined)}
           onSave={async (name) => {
             await renameExport(renamingJob.id, name);
             setRenamingJob(null);
@@ -274,13 +277,13 @@ export function AppShell({ children }: { children: ReactNode }) {
       {exporting && <ExportDialog project={exporting.project} version={exporting.version} onClose={() => setExporting(null)} />}
       {deleting && (
         <ConfirmDialog
-          title={deleting.kind === "chat" ? "Delete chat" : "Delete project"}
+          title={tr(deleting.kind === "chat" ? "Delete chat" : "Delete project")}
           message={
             deleting.kind === "chat"
-              ? `"${deleting.chat.title}" will be removed. Its project and data stay.`
-              : `"${deleting.project}" and all its versions, data files and logs will be removed for good.`
+              ? tr('"{name}" will be removed. Its project and data stay.', { name: deleting.chat.title })
+              : tr('"{name}" and all its versions, data files and logs will be removed for good.', { name: deleting.project })
           }
-          action="Delete"
+          action={tr("Delete")}
           onConfirm={confirmDelete}
           onClose={() => setDeleting(null)}
         />

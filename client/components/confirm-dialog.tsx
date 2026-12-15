@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { errorMessage } from "@/lib/api";
+import { useI18n } from "@/lib/i18n";
 
 interface Props {
   title: string;
@@ -13,6 +14,7 @@ interface Props {
 }
 
 export function ConfirmDialog({ title, message, action, onConfirm, onClose }: Props) {
+  const { tr, msg } = useI18n();
   const dialog = useRef<HTMLDialogElement>(null);
   const [working, setWorking] = useState(false);
   const [error, setError] = useState("");
@@ -41,9 +43,9 @@ export function ConfirmDialog({ title, message, action, onConfirm, onClose }: Pr
       >
         <h2 id="confirm-title">{title}</h2>
         <p id="confirm-message" className="confirm-message">{message}</p>
-        <p className="error-text" role="status">{error}</p>
+        <p className="error-text" role="status">{msg(error)}</p>
         <div className="dialog-actions">
-          <button type="button" className="button" onClick={onClose}>Cancel</button>
+          <button type="button" className="button" onClick={onClose}>{tr("Cancel")}</button>
           <button className="button danger" autoFocus disabled={working}>{action}</button>
         </div>
       </form>

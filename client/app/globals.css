@@ -48,7 +48,7 @@ h2 {
 }
 h2 .muted {
   font-weight: 400;
-  margin-left: 6px;
+  margin-inline-start: 6px;
 }
 ul,
 ol {
@@ -112,6 +112,15 @@ button:disabled {
   stroke: currentColor;
   stroke-width: 1.5;
 }
+/* Arrows that point along the text. */
+.chevron:dir(rtl) {
+  rotate: 180deg;
+}
+.back-link .icon:dir(rtl),
+.send .icon:dir(rtl),
+.brand .icon-button .icon:dir(rtl) {
+  scale: -1 1;
+}
 [aria-expanded="true"] > .chevron,
 details[open] > summary > .chevron {
   rotate: 90deg;
@@ -132,7 +141,7 @@ details[open] > summary > .chevron {
   min-height: 0;
   padding: 20px 14px 14px;
   background: var(--side);
-  border-right: 1px solid var(--line);
+  border-inline-end: 1px solid var(--line);
 }
 .main {
   min-width: 0;
@@ -234,7 +243,7 @@ details[open] > summary > .chevron {
   border-radius: 10px;
   color: var(--text);
   font-weight: 500;
-  text-align: left;
+  text-align: start;
   text-decoration: none;
 }
 .section-button:hover,
@@ -244,7 +253,7 @@ details[open] > summary > .chevron {
   background: var(--hover);
 }
 .section-button .chevron {
-  margin-left: auto;
+  margin-inline-start: auto;
   color: var(--muted);
 }
 .section-button:focus-visible,
@@ -252,9 +261,10 @@ details[open] > summary > .chevron {
   outline-offset: -2px;
 }
 .branch {
-  margin: 4px 0 4px 19px;
-  padding-left: 9px;
-  border-left: 1px solid var(--line);
+  margin-block: 4px;
+  margin-inline-start: 19px;
+  padding-inline-start: 9px;
+  border-inline-start: 1px solid var(--line);
 }
 .chats a {
   display: flex;
@@ -325,9 +335,9 @@ details[open] > summary > .chevron {
 }
 
 .tree ul ul {
-  margin-left: 15px;
-  padding-left: 5px;
-  border-left: 1px solid var(--line);
+  margin-inline-start: 15px;
+  padding-inline-start: 5px;
+  border-inline-start: 1px solid var(--line);
 }
 .tree-item {
   display: flex;
@@ -337,7 +347,7 @@ details[open] > summary > .chevron {
   padding: 5px 8px;
   border-radius: 8px;
   color: var(--text);
-  text-align: left;
+  text-align: start;
   text-decoration: none;
 }
 .tree-item:focus-visible {
@@ -352,11 +362,12 @@ details[open] > summary > .chevron {
 }
 .row-actions {
   position: absolute;
-  inset: 0 0 0 auto;
+  inset-block: 0;
+  inset-inline-end: 0;
   display: flex;
   align-items: center;
   gap: 2px;
-  padding: 0 6px 0 12px;
+  padding-inline: 12px 6px;
   border-radius: 8px;
   background: var(--hover);
   opacity: 0;
@@ -396,7 +407,7 @@ details[open] > summary > .chevron {
   white-space: nowrap;
 }
 .tree-item.file {
-  padding-left: 16px;
+  padding-inline-start: 16px;
 }
 .tree-row:has(.tree-toggle) {
   display: flex;
@@ -408,7 +419,7 @@ details[open] > summary > .chevron {
   place-items: center;
   width: 22px;
   height: 28px;
-  margin-right: -4px;
+  margin-inline-end: -4px;
   border-radius: 6px;
 }
 .tree-toggle:hover {
@@ -571,7 +582,7 @@ textarea {
   background: linear-gradient(var(--card-top), var(--card-mid) 58%, var(--card-end));
   box-shadow: 0 10px 26px rgb(30 30 50 / 0.12);
   color: #fff;
-  text-align: left;
+  text-align: start;
 }
 .domain-card .domain-label {
   font-size: 11px;
@@ -587,7 +598,7 @@ textarea {
 .domain-card h2 button {
   padding: 0;
   font-weight: inherit;
-  text-align: left;
+  text-align: start;
 }
 .domain-card h2 button::after {
   position: absolute;
@@ -638,7 +649,7 @@ textarea {
 .sheet-badge {
   position: absolute;
   top: -11px;
-  right: -7px;
+  inset-inline-end: -7px;
   padding: 3px 6px;
   border-radius: 6px;
   background: #fff;
@@ -811,7 +822,7 @@ textarea {
 .mentions {
   position: absolute;
   bottom: calc(100% + 8px);
-  left: 56px;
+  inset-inline-start: 56px;
   z-index: 2;
   width: min(320px, 100% - 56px);
   padding: 6px;
@@ -959,7 +970,7 @@ textarea {
 }
 .mention-detail {
   flex: none;
-  margin-left: auto;
+  margin-inline-start: auto;
   color: var(--muted);
   font-size: 12px;
 }
@@ -1076,7 +1087,7 @@ textarea {
   border-top: 1px solid var(--line);
 }
 .activity li > :last-child {
-  text-align: right;
+  text-align: end;
 }
 .activity-text > code,
 .activity-text > .error-text {
@@ -1159,7 +1170,7 @@ textarea {
   font-weight: 500;
 }
 .provider .badge {
-  margin-left: auto;
+  margin-inline-start: auto;
 }
 .settings #api-key {
   display: block;
@@ -1326,7 +1337,7 @@ th,
 td {
   padding: 7px 14px;
   border-bottom: 1px solid var(--line);
-  text-align: left;
+  text-align: start;
   white-space: nowrap;
 }
 tbody tr:last-child td {
@@ -1348,7 +1359,7 @@ tbody tr:hover td {
   background: var(--side);
 }
 .number {
-  text-align: right;
+  text-align: end;
   font-variant-numeric: tabular-nums;
 }
 .null {
@@ -1367,7 +1378,7 @@ tbody tr:hover td {
   padding-top: 12px;
 }
 .pager span {
-  margin-right: auto;
+  margin-inline-end: auto;
   font-variant-numeric: tabular-nums;
 }
 
@@ -1510,7 +1521,8 @@ dialog p {
   }
   .shell:not(.collapsed) .sidebar {
     position: fixed;
-    inset: 0 auto 0 0;
+    inset-block: 0;
+    inset-inline-start: 0;
     z-index: 3;
     width: min(300px, 100vw);
   }
@@ -1745,14 +1757,14 @@ dialog p {
   border-bottom: 1px solid var(--line);
   color: var(--muted);
   font-weight: 500;
-  text-align: left;
+  text-align: start;
 }
 .export-tables td {
   padding: 9px 10px;
   border-bottom: 1px solid var(--line);
 }
 .export-tables .num {
-  text-align: right;
+  text-align: end;
 }
 .export-tables a {
   color: var(--accent);
@@ -1772,7 +1784,7 @@ dialog p {
 }
 .export-issues ul {
   margin: 0;
-  padding-left: 18px;
+  padding-inline-start: 18px;
   list-style: disc;
 }
 .export-foot {
@@ -1791,7 +1803,7 @@ dialog p {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  margin-left: auto;
+  margin-inline-start: auto;
   padding: 0 5px;
   border-radius: 4px;
   background: var(--hover);
@@ -1860,7 +1872,7 @@ dialog p {
   background: var(--bg);
 }
 .export-tables tr.child td:first-child {
-  padding-left: 24px;
+  padding-inline-start: 24px;
 }
 .export-tables code {
   font-size: 12px;
@@ -1893,7 +1905,7 @@ dialog p {
   display: inline-grid;
   width: 28px;
   height: 28px;
-  margin-left: 6px;
+  margin-inline-start: 6px;
   vertical-align: middle;
 }
 .inline-rename .icon {
@@ -1935,7 +1947,7 @@ dialog p {
 .section-title .muted {
   font-size: 13px;
   font-weight: 400;
-  margin-left: 4px;
+  margin-inline-start: 4px;
 }
 .table-cards {
   display: grid;
@@ -2014,7 +2026,7 @@ dialog p {
 .version-list li {
   display: flex;
   align-items: center;
-  padding-right: 8px;
+  padding-inline-end: 8px;
 }
 .version-list li + li {
   border-top: 1px solid var(--line);
@@ -2042,7 +2054,7 @@ dialog p {
   color: var(--muted);
 }
 .version-time {
-  margin-left: auto;
+  margin-inline-start: auto;
   font-size: 13px;
   white-space: nowrap;
 }
@@ -2063,7 +2075,7 @@ dialog p {
 .menu-list {
   position: absolute;
   top: calc(100% + 4px);
-  right: 0;
+  inset-inline-end: 0;
   z-index: 5;
   min-width: 190px;
   padding: 6px;
@@ -2078,7 +2090,7 @@ dialog p {
   padding: 8px 10px;
   border-radius: 6px;
   font-size: 14px;
-  text-align: left;
+  text-align: start;
 }
 .menu-list button:hover,
 .menu-list button:focus-visible {
@@ -2193,7 +2205,7 @@ dialog p {
 .card-download {
   position: absolute;
   top: 10px;
-  right: 10px;
+  inset-inline-end: 10px;
   z-index: 1;
   width: 30px;
   height: 30px;
@@ -2354,7 +2366,7 @@ dialog p {
   position: absolute;
   top: 22px;
   bottom: -8px;
-  left: 6px;
+  inset-inline-start: 6px;
   width: 1px;
   background: var(--line);
 }
@@ -2487,7 +2499,7 @@ dialog p {
 .records td {
   padding: 6px 10px;
   border-bottom: 1px solid var(--line);
-  text-align: left;
+  text-align: start;
   white-space: nowrap;
   max-width: 320px;
   overflow: hidden;
@@ -2597,7 +2609,7 @@ dialog p {
   border-radius: 8px;
   color: var(--accent);
   font-size: 13px;
-  text-align: left;
+  text-align: start;
 }
 .show-all:hover {
   background: var(--hover);
@@ -2605,7 +2617,7 @@ dialog p {
 .skip-link {
   position: fixed;
   top: 8px;
-  left: 8px;
+  inset-inline-start: 8px;
   z-index: 10;
   padding: 8px 14px;
   border-radius: 8px;
@@ -2667,7 +2679,7 @@ dialog p {
   display: flex;
   flex-wrap: wrap;
   gap: 4px 16px;
-  margin-left: auto;
+  margin-inline-start: auto;
   color: var(--muted);
   font-size: 13px;
 }
@@ -2739,11 +2751,12 @@ dialog p {
   display: block;
   min-width: 2px;
   height: 100%;
-  border-radius: 0 4px 4px 0;
+  border-start-end-radius: 4px;
+  border-end-end-radius: 4px;
   background: var(--domain);
 }
 .bar-value {
-  text-align: right;
+  text-align: end;
   font-variant-numeric: tabular-nums;
 }
 
@@ -2771,7 +2784,7 @@ dialog p {
     grid-template-columns: 1fr 1fr;
   }
   .insight-facts {
-    margin-left: 0;
+    margin-inline-start: 0;
   }
 }
 
@@ -2783,6 +2796,20 @@ dialog p {
 .reply-diagram {
   width: 100%;
 }
-[dir="rtl"] > .activity:not([open]) .chevron {
-  rotate: 180deg;
+
+/* English lines in the Arabic dashboard start at the same edge as the rest. */
+html[dir="rtl"] :is(.figure-source, .table-card-refs, .table-card-desc, .timeline-result, .check-list span, .capacity-card .hint, .failure p) {
+  text-align: right;
+}
+
+/* Arabic letters are joined and taller. */
+:lang(ar),
+.domain-card h2:lang(ar) {
+  letter-spacing: 0;
+}
+html[lang="ar"] body {
+  line-height: 1.65;
+}
+.settings .language-setting {
+  margin: 20px 0 28px;
 }

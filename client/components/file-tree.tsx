@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
 import { filePage, projectPage, type FileNode } from "@/lib/api";
+import { useI18n } from "@/lib/i18n";
 import { Icon } from "./icons";
 
 interface Props {
@@ -27,6 +28,7 @@ export function FileTree(props: Props) {
 }
 
 function Folder({ node, selected, onRename, onDelete, onExport }: Props & { node: FileNode }) {
+  const { tr } = useI18n();
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
   // Projects and their version folders have their own pages; other folders only open.
@@ -45,31 +47,31 @@ function Folder({ node, selected, onRename, onDelete, onExport }: Props & { node
       <div className="tree-row">
         {href ? (
           <>
-            <button className="tree-toggle" aria-expanded={open} aria-label={`${open ? "Close" : "Open"} ${node.name}`} onClick={() => setOpen(!open)}>
+            <button className="tree-toggle" aria-expanded={open} aria-label={tr(open ? "Close {name}" : "Open {name}", { name: node.name })} onClick={() => setOpen(!open)}>
               <svg className="chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="m6 4 4 4-4 4" /></svg>
             </button>
             <Link className={`tree-item with-toggle ${active ? "active" : ""}`} aria-current={active ? "page" : undefined} href={href} onClick={() => setOpen(true)}>
               <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 12.5v-9h4l1.5 2H14v7z" /></svg>
-              <span>{node.name}</span>
+              <span dir="ltr">{node.name}</span>
             </Link>
           </>
         ) : (
           <button className="tree-item" aria-expanded={open} onClick={() => setOpen(!open)}>
             <svg className="chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="m6 4 4 4-4 4" /></svg>
             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 12.5v-9h4l1.5 2H14v7z" /></svg>
-            <span>{node.name}</span>
+            <span dir="ltr">{node.name}</span>
           </button>
         )}
         {!onRename && onExport && /^[^/]+\/v\d+$/.test(node.path) && (
           <span className="row-actions">
-            <button title="Export this version" aria-label={`Export ${node.path}`} onClick={() => onExport(node.path.split("/")[0], node.name)}><Icon name="export" /></button>
+            <button title={tr("Export this version")} aria-label={tr("Export {name}", { name: node.path })} onClick={() => onExport(node.path.split("/")[0], node.name)}><Icon name="export" /></button>
           </span>
         )}
         {onRename && onDelete && (
           <span className="row-actions">
-            {onExport && <button title="Export latest version" aria-label={`Export ${node.name}`} onClick={() => onExport(node.name)}><Icon name="export" /></button>}
-            <button title="Rename" aria-label={`Rename ${node.name}`} onClick={() => onRename(node.name)}><Icon name="pen" /></button>
-            <button className="delete" title="Delete" aria-label={`Delete ${node.name}`} onClick={() => onDelete(node.name)}><Icon name="trash" /></button>
+            {onExport && <button title={tr("Export latest version")} aria-label={tr("Export {name}", { name: node.name })} onClick={() => onExport(node.name)}><Icon name="export" /></button>}
+            <button title={tr("Rename")} aria-label={tr("Rename {name}", { name: node.name })} onClick={() => onRename(node.name)}><Icon name="pen" /></button>
+            <button className="delete" title={tr("Delete")} aria-label={tr("Delete {name}", { name: node.name })} onClick={() => onDelete(node.name)}><Icon name="trash" /></button>
           </span>
         )}
       </div>
@@ -85,7 +87,7 @@ function File({ node, selected }: Props & { node: FileNode }) {
       <svg viewBox="0 0 16 16" aria-hidden="true">
         {node.name.endsWith(".csv") ? <path d="M2 3h12v10H2zM2 6.5h12M2 10h12M6.5 3v10" /> : <path d="M4 2h5l3 3v9H4zM9 2v3h3" />}
       </svg>
-      <span>{node.name}</span>
+      <span dir="ltr">{node.name}</span>
     </Link>
   );
 }

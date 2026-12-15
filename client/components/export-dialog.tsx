@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { errorMessage, getCapacity, getTargets, setTarget, startExport, toDatabaseName, type CapacityCheck, type TargetInput, type Targets } from "@/lib/api";
+import { useI18n } from "@/lib/i18n";
 import { CapacityCard } from "./capacity-card";
 import { Icon } from "./icons";
 
@@ -17,6 +18,7 @@ const DIALECTS = { postgres: "PostgreSQL", mysql: "MySQL", sqlserver: "SQL Serve
 
 /** Picks the project's target database, then starts the ETL agent. */
 export function ExportDialog({ project, version, onClose }: Props) {
+  const { tr, msg, rich } = useI18n();
   const router = useRouter();
   const dialog = useRef<HTMLDialogElement>(null);
   const [targets, setTargets] = useState<Targets | null>(null);
@@ -60,7 +62,7 @@ export function ExportDialog({ project, version, onClose }: Props) {
   }, [project, version, currentKey, editing]);
   const tooBig = !!capacity && typeof capacity === "object" && "ok" in capacity && !capacity.ok;
   const database = toDatabaseName(project);
-  const what = version ? `${project} ${version}` : `the latest version of ${project}`;
+  const what = version ? `${project} ${version}` : tr("the latest version of {project}", { project });
 
   async function save() {
     setError("");
@@ -94,16 +96,16 @@ export function ExportDialog({ project, version, onClose }: Props) {
 
   return (
     <dialog ref={dialog} className="export-dialog" onClose={onClose} aria-labelledby="export-title">
-      <h2 id="export-title"><Icon name="database" />Export {version ? `${project} / ${version}` : project}</h2>
-      <p className="confirm-message">The ETL agent creates the tables with keys and types, loads the rows in batches, retries failures and checks that the target matches the CSV files.</p>
-      {!targets && !error && <p className="muted"><span className="spinner inline" /> Loading targets</p>}
+      <h2 id="export-title"><Icon name="database" />{tr("Export {name}", { name: version ? `${project} / ${version}` : project })}</h2>
+      <p className="confirm-message">{tr("The ETL agent creates the tables with keys and types, loads the rows in batches, retries failures and checks that the target matches the CSV files.")}</p>
+      {!targets && !error && <p className="muted"><span className="spinner inline" /> {tr("Loading targets")}</p>}
 
       {targets && !editing && current && (
         <div className="target-card">
-          <span className="badge violet">{current.dialect ? DIALECTS[current.dialect] : "Database"}</span>
+          <span className="badge violet">{current.dialect ? DIALECTS[current.dialect] : tr("Database")}</span>
           <strong className="target-name">{current.connectionName}</strong>
           <code>{current.database}</code>
-          <button type="button" className="text-button" onClick={() => setEditing(true)}>Change</button>
+          <button type="button" className="text-button" onClick={() => setEditing(true)}>{tr("Change")}</button>
         </div>
       )}
 
@@ -116,16 +118,16 @@ export function ExportDialog({ project, version, onClose }: Props) {
           }}
         >
           {targets.connections.length > 0 && (
-            <div className="segmented" role="radiogroup" aria-label="Target">
-              <label><input type="radio" name="mode" checked={mode === "reuse"} onChange={() => setMode("reuse")} />Reuse a saved connection</label>
-              <label><input type="radio" name="mode" checked={mode === "paste"} onChange={() => setMode("paste")} />Paste a connection string</label>
+            <div className="segmented" role="radiogroup" aria-label={tr("Target")}>
+              <label><input type="radio" name="mode" checked={mode === "reuse"} onChange={() => setMode("reuse")} />{tr("Reuse a saved connection")}</label>
+              <label><input type="radio" name="mode" checked={mode === "paste"} onChange={() => setMode("paste")} />{tr("Paste a connection string")}</label>
             </div>
           )}
           {mode === "paste" ? (
             <>
-              <label htmlFor="connection-name">Name</label>
-              <input id="connection-name" autoFocus maxLength={40} autoComplete="off" placeholder="e.g. local-postgres" value={name} onChange={(e) => setName(e.target.value)} />
-              <label htmlFor="connection-url">Connection string</label>
+              <label htmlFor="connection-name">{tr("Name")}</label>
+              <input id="connection-name" autoFocus maxLength={40} autoComplete="off" placeholder={tr("e.g. {example}", { example: "local-postgres" })} value={name} onChange={(e) => setName(e.target.value)} />
+              <label htmlFor="connection-url">{tr("Connection string")}</label>
               <input
                 id="connection-url"
                 type="password"
@@ -137,40 +139,40 @@ export function ExportDialog({ project, version, onClose }: Props) {
               />
               <label className="check">
                 <input type="checkbox" checked={createDatabase} onChange={(e) => setCreateDatabase(e.target.checked)} />
-                Create a new database <code>{database}</code> on this server
+                <span>{rich("Create a new database {database} on this server", { database: <code>{database}</code> })}</span>
               </label>
-              <p className="hint">PostgreSQL or MySQL. Saved on the server under this name; the string itself is never shown again.</p>
+              <p className="hint">{tr("PostgreSQL or MySQL. Saved on the server under this name; the string itself is never shown again.")}</p>
             </>
           ) : (
             <>
-              <label htmlFor="connection-id">Connection</label>
+              <label htmlFor="connection-id">{tr("Connection")}</label>
               <select id="connection-id" value={connectionId} onChange={(e) => setConnectionId(e.target.value)}>
                 {targets.connections.map((c) => (
-                  <option key={c.id} value={c.id} disabled={!c.exportable}>{c.name} · {DIALECTS[c.dialect]}{!c.exportable ? " (capacity checks only)" : c.projects.length ? ` (used by ${c.projects.join(", ")})` : ""}</option>
+                  <option key={c.id} value={c.id} disabled={!c.exportable}>{c.name} · {DIALECTS[c.dialect]}{!c.exportable ? ` ${tr("(capacity checks only)")}` : c.projects.length ? ` ${tr("(used by {projects})", { projects: c.projects.join(", ") })}` : ""}</option>
                 ))}
               </select>
-              <p className="hint">Creates the database <code>{database}</code> on that server for this project.</p>
+              <p className="hint">{rich("Creates the database {database} on that server for this project.", { database: <code>{database}</code> })}</p>
             </>
           )}
         </form>
       )}
 
-      {targets && !editing && current && capacity === "checking" && <p className="muted"><span className="spinner inline" /> SQL agent is checking storage capacity</p>}
-      {targets && !editing && current && capacity && typeof capacity === "object" && ("ok" in capacity ? <CapacityCard capacity={capacity} /> : <p className="hint">Storage check could not run: {capacity.error}</p>)}
-      {targets && !editing && current && <p className="hint">Exports {what}. Tables with the same names in <code>{current.database}</code> are emptied or replaced.</p>}
-      <p className="error-text" role="status">{error}</p>
+      {targets && !editing && current && capacity === "checking" && <p className="muted"><span className="spinner inline" /> {tr("SQL agent is checking storage capacity")}</p>}
+      {targets && !editing && current && capacity && typeof capacity === "object" && ("ok" in capacity ? <CapacityCard capacity={capacity} /> : <p className="hint">{tr("Storage check could not run: {error}", { error: msg(capacity.error) })}</p>)}
+      {targets && !editing && current && <p className="hint">{rich("Exports {what}. Tables with the same names in {database} are emptied or replaced.", { what, database: <code>{current.database}</code> })}</p>}
+      <p className="error-text" role="status">{msg(error)}</p>
       <div className="dialog-actions">
-        <button type="button" className="button" onClick={onClose}>Cancel</button>
+        <button type="button" className="button" onClick={onClose}>{tr("Cancel")}</button>
         {editing ? (
           <>
-            {current && <button type="button" className="button" onClick={() => setEditing(false)}>Keep current</button>}
+            {current && <button type="button" className="button" onClick={() => setEditing(false)}>{tr("Keep current")}</button>}
             <button form="target-form" className="button primary" disabled={working !== null || (mode === "paste" ? !url.trim() || !name.trim() : !connectionId)}>
-              {working === "saving" ? "Connecting…" : "Save target"}
+              {tr(working === "saving" ? "Connecting…" : "Save target")}
             </button>
           </>
         ) : (
-          <button type="button" className="button primary" disabled={working !== null || !current || tooBig} title={tooBig ? "Not enough storage in the target database" : undefined} onClick={() => void start()}>
-            {working === "starting" ? "Starting…" : "Start export"}
+          <button type="button" className="button primary" disabled={working !== null || !current || tooBig} title={tooBig ? tr("Not enough storage in the target database") : undefined} onClick={() => void start()}>
+            {tr(working === "starting" ? "Starting…" : "Start export")}
           </button>
         )}
       </div>

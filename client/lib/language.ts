@@ -35,6 +35,7 @@ export const CHAT_TEXT = {
     answered: (n: number, total: number) => `${n} of ${total} answered`,
     sending: "Sending",
     hide: "Hide questions",
+    questions: "Questions from Synthesis",
   },
   ar: {
     dir: "rtl",
@@ -55,5 +56,6 @@ export const CHAT_TEXT = {
     answered: (n: number, total: number) => `تمت الإجابة عن ${n} من ${total}`,
     sending: "جارٍ الإرسال",
     hide: "إخفاء الأسئلة",
+    questions: "أسئلة من Synthesis",
   },
 } as const satisfies Record<Language, unknown>;

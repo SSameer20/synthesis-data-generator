@@ -2,23 +2,25 @@
 
 import { useEffect, useState } from "react";
 import { getSchema, type Schema } from "@/lib/api";
+import { useI18n } from "@/lib/i18n";
 import { FileHeader } from "./file-header";
 
 type Column = Schema["tables"][number]["columns"][number];
 
-function describeRules(c: Column): string {
+function describeRules(c: Column, tr: ReturnType<typeof useI18n>["tr"]): string {
   const rules = [
     c.allowedValues?.join(", "),
     c.template,
-    c.min && c.max ? `${c.min} to ${c.max}` : c.min ? `from ${c.min}` : c.max ? `up to ${c.max}` : null,
-    c.notBefore && `not before ${c.notBefore}`,
-    c.type === "string" && !c.primaryKey && !c.references && !c.allowedValues && !c.template && "free text",
-    c.nullable && "nullable",
+    c.min && c.max ? tr("{a} to {b}", { a: c.min, b: c.max }) : c.min ? tr("from {a}", { a: c.min }) : c.max ? tr("up to {a}", { a: c.max }) : null,
+    c.notBefore && tr("not before {a}", { a: c.notBefore }),
+    c.type === "string" && !c.primaryKey && !c.references && !c.allowedValues && !c.template && tr("free text"),
+    c.nullable && tr("nullable"),
   ];
   return rules.filter(Boolean).join("; ");
 }
 
 export function SchemaPreview({ path }: { path: string }) {
+  const { tr, msg } = useI18n();
   const [schema, setSchema] = useState<Schema | null>(null);
   const [error, setError] = useState("");
 
@@ -32,21 +34,21 @@ export function SchemaPreview({ path }: { path: string }) {
 
   return (
     <section>
-      <FileHeader path={path} detail={schema ? `${schema.tables.length} tables` : "Loading"} />
-      {error && <p className="notice error">{error}</p>}
+      <FileHeader path={path} detail={schema ? tr("{n} tables", { n: schema.tables.length }) : tr("Loading")} />
+      {error && <p className="notice error">{msg(error)}</p>}
       {schema?.tables.map((table) => (
         <div className="schema-table" key={table.name}>
-          <h2>{table.name} <span className="muted">{table.rows.toLocaleString("en")} rows</span></h2>
+          <h2>{table.name} <span className="muted">{tr("{n} rows", { n: table.rows.toLocaleString("en") })}</span></h2>
           <div className="table-wrap">
             <table className="schema">
-              <thead><tr><th>Column</th><th>Type</th><th>Key</th><th>Rules</th></tr></thead>
+              <thead><tr><th>{tr("Column")}</th><th>{tr("Type")}</th><th>{tr("Key")}</th><th>{tr("Rules")}</th></tr></thead>
               <tbody>
                 {table.columns.map((c) => (
                   <tr key={c.name}>
                     <td title={c.description}>{c.name}</td>
                     <td className="muted">{c.type}</td>
-                    <td>{c.primaryKey ? "Primary" : c.references ? `→ ${c.references}` : c.unique ? "Unique" : ""}</td>
-                    <td className="rules">{describeRules(c)}</td>
+                    <td>{c.primaryKey ? tr("Primary") : c.references ? <bdi dir="ltr">→ {c.references}</bdi> : c.unique ? tr("Unique") : ""}</td>
+                    <td className="rules">{describeRules(c, tr)}</td>
                   </tr>
                 ))}
               </tbody>

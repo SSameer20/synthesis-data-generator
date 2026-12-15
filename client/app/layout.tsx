@@ -1,6 +1,8 @@
 import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
 import { AppShell } from "@/components/app-shell";
+import { LanguageProvider } from "@/lib/i18n";
+import { getLanguage } from "@/lib/server-language";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -10,10 +12,11 @@ export const metadata: Metadata = {
 
 export const viewport: Viewport = { colorScheme: "light" };
 
-export default function RootLayout({ children }: { children: ReactNode }) {
+export default async function RootLayout({ children }: { children: ReactNode }) {
+  const language = await getLanguage();
   return (
-    <html lang="en">
-      <body><AppShell>{children}</AppShell></body>
+    <html lang={language} dir={language === "ar" ? "rtl" : "ltr"}>
+      <body><LanguageProvider language={language}><AppShell>{children}</AppShell></LanguageProvider></body>
     </html>
   );
 }

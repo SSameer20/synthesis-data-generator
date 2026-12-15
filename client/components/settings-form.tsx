@@ -2,10 +2,13 @@
 
 import { useEffect, useState } from "react";
 import { errorMessage, getLocalModels, getSettings, saveSettings, type Provider, type Settings } from "@/lib/api";
+import { useI18n } from "@/lib/i18n";
+import { LanguageSetting } from "./language-setting";
 
 const NAMES: Record<Provider, string> = { openai: "OpenAI", gemini: "Gemini", local: "Local model" };
 
 export function SettingsForm() {
+  const { tr, msg, rich } = useI18n();
   const [settings, setSettings] = useState<Settings | null>(null);
   const [provider, setProvider] = useState<Provider>("openai");
   const [apiKey, setApiKey] = useState("");
@@ -56,7 +59,7 @@ export function SettingsForm() {
       const found = await getLocalModels(baseUrl.trim(), apiKey.trim() || undefined);
       setModels(found);
       if (found.length && !found.includes(model)) setModel(found[0]);
-      return found.length ? `Connected. ${found.length} ${found.length === 1 ? "model" : "models"} found.` : "Connected, but no model is installed there yet.";
+      return found.length ? tr(found.length === 1 ? "Connected. {n} model found." : "Connected. {n} models found.", { n: found.length }) : tr("Connected, but no model is installed there yet.");
     });
 
   const local = provider === "local";
@@ -68,17 +71,19 @@ export function SettingsForm() {
 
   return (
     <section className="page settings">
-      <h1>Settings</h1>
-      <p className="muted">Choose the AI model that understands requests, designs your data and picks tools.</p>
+      <h1>{tr("Settings")}</h1>
+      <LanguageSetting />
+      <h2>{tr("AI model")}</h2>
+      <p className="muted">{tr("Choose the AI model that understands requests, designs your data and picks tools.")}</p>
       {settings && (
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            void save(apiKey.trim() || undefined, `Saved. New requests use ${local ? model.trim() : NAMES[provider]}.`);
+            void save(apiKey.trim() || undefined, tr("Saved. New requests use {model}.", { model: local ? model.trim() : NAMES[provider] }));
           }}
         >
           <fieldset>
-            <legend>Provider</legend>
+            <legend>{tr("Provider")}</legend>
             {(Object.keys(NAMES) as Provider[]).map((p) => (
               <label key={p} className="provider">
                 <input
@@ -91,14 +96,14 @@ export function SettingsForm() {
                     setNotice({ text: "", error: false });
                   }}
                 />
-                <span><strong>{NAMES[p]}</strong><span className="muted">{settings.providers[p].model || "Ollama, LM Studio, llama.cpp or vLLM on your own machine"}</span></span>
-                {settings.provider === p && <span className="badge green">In use</span>}
+                <span><strong>{msg(NAMES[p])}</strong><span className="muted">{settings.providers[p].model || tr("Ollama, LM Studio, llama.cpp or vLLM on your own machine")}</span></span>
+                {settings.provider === p && <span className="badge green">{tr("In use")}</span>}
               </label>
             ))}
           </fieldset>
           {local && (
             <>
-              <label htmlFor="local-url">Server address</label>
+              <label htmlFor="local-url">{tr("Server address")}</label>
               <div className="inline-field">
                 <input
                   id="local-url" type="url" required autoComplete="off" spellCheck={false} value={baseUrl} placeholder="http://localhost:11434"
@@ -107,42 +112,42 @@ export function SettingsForm() {
                     setModels(null);
                   }}
                 />
-                <button type="button" className="button" disabled={!!busy || !baseUrl.trim()} onClick={findModels}>{busy === "finding" ? "Connecting" : "Find models"}</button>
+                <button type="button" className="button" disabled={!!busy || !baseUrl.trim()} onClick={findModels}>{tr(busy === "finding" ? "Connecting" : "Find models")}</button>
               </div>
-              <label htmlFor="local-model">Model</label>
+              <label htmlFor="local-model">{tr("Model")}</label>
               {models?.length ? (
                 <select id="local-model" className="full" value={model} onChange={(e) => setModel(e.target.value)}>
                   {models.map((m) => <option key={m}>{m}</option>)}
                 </select>
               ) : (
-                <input id="local-model" className="full" autoComplete="off" spellCheck={false} value={model} placeholder="Find models, or type a name such as qwen3:8b" onChange={(e) => setModel(e.target.value)} />
+                <input id="local-model" className="full" autoComplete="off" spellCheck={false} value={model} placeholder={tr("Find models, or type a name such as qwen3:8b")} onChange={(e) => setModel(e.target.value)} />
               )}
               <p className="muted field-hint">
-                Messages then go only to this server. Requests are long: give the model a context of at least 16,000 tokens (for Ollama, start it with <code>OLLAMA_CONTEXT_LENGTH=16384</code>).
+                {rich("Messages then go only to this server. Requests are long: give the model a context of at least 16,000 tokens (for Ollama, start it with {code}).", { code: <code>OLLAMA_CONTEXT_LENGTH=16384</code> })}
               </p>
             </>
           )}
-          <label htmlFor="api-key">{local ? "API key (optional)" : `${NAMES[provider]} API key`}</label>
+          <label htmlFor="api-key">{local ? tr("API key (optional)") : tr("{provider} API key", { provider: NAMES[provider] })}</label>
           <input
             id="api-key"
             type="password"
             autoComplete="off"
             spellCheck={false}
             value={apiKey}
-            placeholder={current?.savedKey ?? (local ? "Only if your server asks for one" : "Paste your key")}
+            placeholder={current?.savedKey ?? tr(local ? "Only if your server asks for one" : "Paste your key")}
             onChange={(e) => setApiKey(e.target.value)}
           />
           <p className="muted">
-            {current?.savedKey ? (local ? "A key is saved. " : `Using your saved key ${current.savedKey}. `) : current?.hasServerKey ? "Using the key from the server's .env file. " : local ? "" : "No key yet. "}
-            Saved keys are stored on the server in api.config.json.
+            {current?.savedKey ? (local ? tr("A key is saved.") : tr("Using your saved key {key}.", { key: current.savedKey })) : current?.hasServerKey ? tr("Using the key from the server's .env file.") : local ? "" : tr("No key yet.")}{" "}
+            {tr("Saved keys are stored on the server in api.config.json.")}
           </p>
           <div className="settings-actions">
-            <button className="button primary" disabled={!!busy || !canSave}>{busy === "saving" ? "Checking" : "Save"}</button>
-            {current?.savedKey && (!local || isActive) && <button type="button" className="button" disabled={!!busy} onClick={() => save(null, "Saved key removed.")}>Remove saved key</button>}
+            <button className="button primary" disabled={!!busy || !canSave}>{tr(busy === "saving" ? "Checking" : "Save")}</button>
+            {current?.savedKey && (!local || isActive) && <button type="button" className="button" disabled={!!busy} onClick={() => save(null, tr("Saved key removed."))}>{tr("Remove saved key")}</button>}
           </div>
         </form>
       )}
-      <p role="status" className={notice.error ? "error-text" : ""}>{notice.text}</p>
+      <p role="status" className={notice.error ? "error-text" : ""}>{msg(notice.text)}</p>
     </section>
   );
 }

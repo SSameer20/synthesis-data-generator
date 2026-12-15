@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { errorMessage, filePage, getConversation, sendMessage, type Activity, type AssistantMessage, type Conversation, type MessageInput, type UserMessage } from "@/lib/api";
-import { formatDuration, formatTime } from "@/lib/format";
+import { formatDuration } from "@/lib/format";
+import { useI18n } from "@/lib/i18n";
 import { CHAT_TEXT, textFormat } from "@/lib/language";
 import { useShell } from "./app-shell";
 import { Composer } from "./composer";
@@ -15,6 +16,7 @@ import { QuestionPicker } from "./question-picker";
 const POLL_MS = 1000;
 
 export function Chat({ id }: { id: string }) {
+  const { msg } = useI18n();
   const { refresh, renames, projects, jobs } = useShell();
   const [conversation, setConversation] = useState<Conversation | null>(null);
   const [error, setError] = useState("");
@@ -68,7 +70,7 @@ export function Chat({ id }: { id: string }) {
     <section className="chat">
       <div className="chat-scroll">
         <div className="messages" dir={t.dir}>
-          {error && <p className="notice error">{error}</p>}
+          {error && <p className="notice error">{msg(error)}</p>}
           {conversation?.messages.map((m) =>
             m.role === "user" ? (
               <UserBubble key={m.id} message={m} />
@@ -97,8 +99,9 @@ export function Chat({ id }: { id: string }) {
 }
 
 function UserBubble({ message }: { message: UserMessage }) {
+  const { tr, time } = useI18n();
   return (
-    <article className="user-message" aria-label="You">
+    <article className="user-message" aria-label={tr("You")}>
       <div className="bubble">
         {(message.project || message.jobs?.length || message.attachments.length > 0) && (
           <div className="chips">
@@ -109,12 +112,13 @@ function UserBubble({ message }: { message: UserMessage }) {
         )}
         {message.text && <div {...textFormat(message.text)}><InlineCode text={message.text} /></div>}
       </div>
-      <time className="muted" dateTime={message.time}>{formatTime(message.time)}</time>
+      <time className="muted" dir="auto" dateTime={message.time}>{time(message.time)}</time>
     </article>
   );
 }
 
 function Reply({ message, onDecide }: { message: AssistantMessage; onDecide?: () => Promise<void> }) {
+  const { tr, msg, time } = useI18n();
   const { status, result, project, activity } = message;
   const [error, setError] = useState("");
   const tokens = activity.reduce((sum, a) => sum + (a.tokens ?? 0), 0);
@@ -157,7 +161,7 @@ function Reply({ message, onDecide }: { message: AssistantMessage; onDecide?: ()
         {status === "needs_input" && onDecide && (
           <button className="button" onClick={() => onDecide().catch((e) => setError(errorMessage(e)))}>{t.decide}</button>
         )}
-        {error && <p className="error-text">{error}</p>}
+        {error && <p className="error-text">{msg(error)}</p>}
         {activity.length > 0 && (
           <details className="activity">
             <summary>
@@ -166,10 +170,10 @@ function Reply({ message, onDecide }: { message: AssistantMessage; onDecide?: ()
               {message.finishedAt && <bdi>{formatDuration(Date.parse(message.finishedAt) - Date.parse(message.time))}</bdi>}
             </summary>
             <ol dir="ltr">{activity.map((a, i) => <ActivityRow key={i} activity={a} />)}</ol>
-            <Link href={filePage(`${project}/logs.jsonl`)}>Open full log</Link>
+            <Link href={filePage(`${project}/logs.jsonl`)}>{tr("Open full log")}</Link>
           </details>
         )}
-        <time className="muted" dateTime={message.time}>{formatTime(message.finishedAt ?? message.time)}</time>
+        <time className="muted" dir="auto" dateTime={message.time}>{time(message.finishedAt ?? message.time)}</time>
       </div>
     </article>
   );

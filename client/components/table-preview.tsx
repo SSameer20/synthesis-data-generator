@@ -2,11 +2,13 @@
 
 import { useEffect, useState } from "react";
 import { getTable, type TablePage } from "@/lib/api";
+import { useI18n } from "@/lib/i18n";
 import { FileHeader } from "./file-header";
 
 const isNumeric = (value: string) => /^-?\d+(\.\d+)?$/.test(value);
 
 export function TablePreview({ path }: { path: string }) {
+  const { language, tr, msg, rich } = useI18n();
   const [query, setQuery] = useState({ page: 1, search: "" });
   const [data, setData] = useState<TablePage | null>(null);
   const [error, setError] = useState("");
@@ -45,7 +47,7 @@ export function TablePreview({ path }: { path: string }) {
     return (
       <section className="file-view empty-state">
         <h1>{path.split("/").pop()}</h1>
-        <p className="notice error">{error}</p>
+        <p className="notice error">{msg(error)}</p>
       </section>
     );
   }
@@ -54,24 +56,25 @@ export function TablePreview({ path }: { path: string }) {
     <section className="file-view">
       <FileHeader
         path={path}
-        detail={data ? `${data.totalRows.toLocaleString("en")} ${query.search ? "matching rows" : "rows"}, ${data.columns.length} columns` : "Loading"}
+        detail={data ? [tr(query.search ? "{n} matching rows" : "{n} rows", { n: data.totalRows.toLocaleString("en") }), tr("{n} columns", { n: data.columns.length })].join(language === "ar" ? "، " : ", ") : tr("Loading")}
       />
       <div className="table-tools">
       <input
         className="search"
         type="search"
-        placeholder="Search rows"
-        aria-label="Search rows"
+        placeholder={tr("Search rows")}
+        dir="auto"
+        aria-label={tr("Search rows")}
         value={query.search}
         onChange={(e) => setQuery({ page: 1, search: e.target.value })}
       />
-      <span className="muted" role="status">{loading && <><span className="spinner inline" /> {query.search ? "Searching" : "Loading"}</>}</span>
+      <span className="muted" role="status">{loading && <><span className="spinner inline" /> {tr(query.search ? "Searching" : "Loading")}</>}</span>
       </div>
-      {error && <p className="notice error">{error}</p>}
+      {error && <p className="notice error">{msg(error)}</p>}
       {data && (
         <>
           {/* The key resets the scroll position on a new page. */}
-          <div className={`table-wrap ${loading ? "stale" : ""}`} key={data.page} tabIndex={0} aria-label="Table data">
+          <div className={`table-wrap ${loading ? "stale" : ""}`} key={data.page} tabIndex={0} dir="ltr" aria-label={tr("Table data")}>
             <table>
               <thead>
                 <tr>{data.columns.map((c, i) => <th key={c} className={numeric[i] ? "number" : ""}>{c}</th>)}</tr>
@@ -88,14 +91,14 @@ export function TablePreview({ path }: { path: string }) {
                 ))}
               </tbody>
             </table>
-            {data.rows.length === 0 && <p className="empty">No matching rows.</p>}
+            {data.rows.length === 0 && <p className="empty">{tr("No matching rows.")}</p>}
           </div>
           <footer className="pager">
             <span className="muted">
-              {first.toLocaleString("en")}–{(first ? first + data.rows.length - 1 : 0).toLocaleString("en")} of {data.totalRows.toLocaleString("en")}
+              {tr("{range} of {total}", { range: `${first.toLocaleString("en")}–${(first ? first + data.rows.length - 1 : 0).toLocaleString("en")}`, total: data.totalRows.toLocaleString("en") })}
             </span>
-            <button className="button" disabled={query.page <= 1} onClick={() => go(1)}>First</button>
-            <button className="button" disabled={query.page <= 1} onClick={() => go(query.page - 1)}>Previous</button>
+            <button className="button" disabled={query.page <= 1} onClick={() => go(1)}>{tr("First")}</button>
+            <button className="button" disabled={query.page <= 1} onClick={() => go(query.page - 1)}>{tr("Previous")}</button>
             <form
               key={query.page}
               className="page-jump"
@@ -104,10 +107,10 @@ export function TablePreview({ path }: { path: string }) {
                 go(Math.floor(Number(new FormData(e.currentTarget).get("page"))) || 1);
               }}
             >
-              <label>Page <input name="page" inputMode="numeric" defaultValue={query.page} aria-label={`Page, of ${pages}`} size={Math.max(2, String(pages).length)} /> of {pages.toLocaleString("en")}</label>
+              <label>{rich("Page {input} of {n}", { input: <input name="page" inputMode="numeric" defaultValue={query.page} aria-label={tr("Page, of {n}", { n: pages })} size={Math.max(2, String(pages).length)} />, n: pages.toLocaleString("en") })}</label>
             </form>
-            <button className="button" disabled={query.page >= pages} onClick={() => go(query.page + 1)}>Next</button>
-            <button className="button" disabled={query.page >= pages} onClick={() => go(pages)}>Last</button>
+            <button className="button" disabled={query.page >= pages} onClick={() => go(query.page + 1)}>{tr("Next")}</button>
+            <button className="button" disabled={query.page >= pages} onClick={() => go(pages)}>{tr("Last")}</button>
           </footer>
         </>
       )}

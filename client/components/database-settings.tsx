@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { addConnection, errorMessage, getTargets, removeConnection, renameConnection, type Dialect, type Targets } from "@/lib/api";
+import { useI18n } from "@/lib/i18n";
 import { Icon } from "./icons";
 import { RenameDialog } from "./rename-dialog";
 
@@ -14,6 +15,7 @@ const TYPES: Record<Dialect, { name: string; example: string }> = {
 
 /** Saved database servers. Export picks one per project and creates a database on it. */
 export function DatabaseSettings() {
+  const { tr, msg } = useI18n();
   const [targets, setTargets] = useState<Targets | null>(null);
   const [dialect, setDialect] = useState<Dialect>("postgres");
   const [name, setName] = useState("");
@@ -34,7 +36,7 @@ export function DatabaseSettings() {
       const saved = await addConnection(name.trim(), dialect, url.trim());
       setUrl(""); // the connection string is not kept in the page
       setName("");
-      setNotice({ text: `Connected and saved "${saved.name}".`, error: false });
+      setNotice({ text: tr('Connected and saved "{name}".', { name: saved.name }), error: false });
       await load();
     } catch (e) {
       setNotice({ text: errorMessage(e), error: true });
@@ -55,27 +57,27 @@ export function DatabaseSettings() {
 
   return (
     <section className="page settings databases">
-      <h2>Databases</h2>
-      <p className="muted">Servers to export datasets to. Each project gets its own database on the server you pick when exporting.</p>
+      <h2>{tr("Databases")}</h2>
+      <p className="muted">{tr("Servers to export datasets to. Each project gets its own database on the server you pick when exporting.")}</p>
       <form
         onSubmit={(e) => {
           e.preventDefault();
           void save();
         }}
       >
-        <label htmlFor="connection-name">Name</label>
+        <label htmlFor="connection-name">{tr("Name")}</label>
         <input
           id="connection-name"
           className="connection-name"
           maxLength={40}
           autoComplete="off"
-          placeholder="e.g. local-postgres, demo-db"
+          placeholder={tr("e.g. {example}", { example: "local-postgres, demo-db" })}
           value={name}
           onChange={(e) => setName(e.target.value)}
         />
-        <label htmlFor="connection-url">Connection string</label>
+        <label htmlFor="connection-url">{tr("Connection string")}</label>
         <div className="field-row">
-          <select aria-label="Database type" value={dialect} onChange={(e) => setDialect(e.target.value as Dialect)}>
+          <select aria-label={tr("Database type")} value={dialect} onChange={(e) => setDialect(e.target.value as Dialect)}>
             {(Object.keys(TYPES) as Dialect[]).map((d) => <option key={d} value={d}>{TYPES[d].name}</option>)}
           </select>
           <input
@@ -88,9 +90,9 @@ export function DatabaseSettings() {
             onChange={(e) => setUrl(e.target.value)}
           />
         </div>
-        <p className="muted">Checked before saving and stored on the server in targets.config.json. From then on only its name is shown, here and when exporting.</p>
+        <p className="muted">{tr("Checked before saving and stored on the server in targets.config.json. From then on only its name is shown, here and when exporting.")}</p>
         <div className="settings-actions">
-          <button className="button primary" disabled={saving || !url.trim() || !name.trim()}>{saving ? "Connecting" : "Save connection"}</button>
+          <button className="button primary" disabled={saving || !url.trim() || !name.trim()}>{tr(saving ? "Connecting" : "Save connection")}</button>
         </div>
       </form>
       {targets && targets.connections.length > 0 && (
@@ -99,16 +101,16 @@ export function DatabaseSettings() {
             <li key={c.id}>
               <strong className="connection-title">{c.name}</strong>
               <span className="badge violet">{TYPES[c.dialect].name}</span>
-              <code className="secret" aria-label="Connection string hidden">••••••••••••</code>
-              <span className="muted used-by" title={c.projects.join(", ")}>{c.projects.length ? `Used by ${c.projects.join(", ")}` : "Not used yet"}{c.sources.length > 0 && ` · schema source: ${c.sources.join(", ")}`}</span>
-              <button type="button" className="icon-button" aria-label={`Rename ${c.name}`} title="Rename" onClick={() => setRenaming({ id: c.id, name: c.name })}>
+              <code className="secret" aria-label={tr("Connection string hidden")}>••••••••••••</code>
+              <span className="muted used-by" title={c.projects.join(", ")}>{c.projects.length ? tr("Used by {projects}", { projects: c.projects.join(", ") }) : tr("Not used yet")}{c.sources.length > 0 && ` · ${tr("schema source: {names}", { names: c.sources.join(", ") })}`}</span>
+              <button type="button" className="icon-button" aria-label={tr("Rename {name}", { name: c.name })} title={tr("Rename")} onClick={() => setRenaming({ id: c.id, name: c.name })}>
                 <Icon name="pen" />
               </button>
               <button
                 type="button"
                 className="icon-button"
-                aria-label={`Remove ${c.name}`}
-                title={c.projects.length ? "Used by a project" : "Remove"}
+                aria-label={tr("Remove {name}", { name: c.name })}
+                title={tr(c.projects.length ? "Used by a project" : "Remove")}
                 disabled={c.projects.length > 0}
                 onClick={() => void remove(c.id)}
               >
@@ -118,14 +120,14 @@ export function DatabaseSettings() {
           ))}
         </ul>
       )}
-      <p role="status" className={notice.error ? "error-text" : ""}>{notice.text}</p>
+      <p role="status" className={notice.error ? "error-text" : ""}>{msg(notice.text)}</p>
       {renaming && (
         <RenameDialog
           kind="connection"
           current={renaming.name}
           validate={(n) =>
-            n.length > 40 ? "Use up to 40 characters."
-              : targets?.connections.some((c) => c.id !== renaming.id && c.name.toLowerCase() === n.toLowerCase()) ? "A connection with this name already exists."
+            n.length > 40 ? tr("Use up to {n} characters.", { n: 40 })
+              : targets?.connections.some((c) => c.id !== renaming.id && c.name.toLowerCase() === n.toLowerCase()) ? tr("A connection with this name already exists.")
               : undefined}
           onSave={async (n) => {
             await renameConnection(renaming.id, n);

@@ -2,9 +2,13 @@
 
 import { useEffect, useRef, useState } from "react";
 import { errorMessage } from "@/lib/api";
+import { useI18n } from "@/lib/i18n";
+import type { Text } from "@/lib/translate";
+
+const TITLES = { project: "Rename project", chat: "Rename chat", connection: "Rename connection", job: "Rename job" } as const satisfies Record<string, Text>;
 
 interface Props {
-  kind: "project" | "chat" | "connection" | "job";
+  kind: keyof typeof TITLES;
   current: string;
   /** Returns what is wrong with a name, if anything. */
   validate: (name: string) => string | undefined;
@@ -14,6 +18,7 @@ interface Props {
 }
 
 export function RenameDialog({ kind, current, validate, onSave, onClose }: Props) {
+  const { tr, msg } = useI18n();
   const dialog = useRef<HTMLDialogElement>(null);
   const [value, setValue] = useState(current);
   const [saving, setSaving] = useState(false);
@@ -24,7 +29,7 @@ export function RenameDialog({ kind, current, validate, onSave, onClose }: Props
   }, []);
 
   const name = value.trim();
-  const issue = (name && validate(name)) || serverError;
+  const issue = (name && validate(name)) || msg(serverError);
 
   async function save() {
     setSaving(true);
@@ -44,10 +49,11 @@ export function RenameDialog({ kind, current, validate, onSave, onClose }: Props
           void save();
         }}
       >
-        <h2 id="rename-title">Rename {kind}</h2>
+        <h2 id="rename-title">{tr(TITLES[kind])}</h2>
         <input
           autoFocus
-          aria-label={`${kind[0].toUpperCase()}${kind.slice(1)} name`}
+          aria-label={tr("Name")}
+          dir="auto"
           aria-invalid={!!issue}
           aria-describedby="rename-issue"
           value={value}
@@ -59,8 +65,8 @@ export function RenameDialog({ kind, current, validate, onSave, onClose }: Props
         />
         <p id="rename-issue" className="error-text" role="status">{issue}</p>
         <div className="dialog-actions">
-          <button type="button" className="button" onClick={onClose}>Cancel</button>
-          <button className="button primary" disabled={saving || !name || name === current || !!issue}>Save</button>
+          <button type="button" className="button" onClick={onClose}>{tr("Cancel")}</button>
+          <button className="button primary" disabled={saving || !name || name === current || !!issue}>{tr("Save")}</button>
         </div>
       </form>
     </dialog>
