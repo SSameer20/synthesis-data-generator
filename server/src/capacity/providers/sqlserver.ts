@@ -45,7 +45,7 @@ export const sqlserver: Provider = {
         case "decimal": return 13; // decimal(20,4)
         case "boolean": return 1; // bit, rounded up
         case "date": return 3;
-        case "datetime": return 10; // datetimeoffset
+        case "datetime": return 6; // datetime2(0)
         case "uuid": return 16; // uniqueidentifier
         default: return raw.length * 2 + 2; // nvarchar: UTF-16 plus a 2-byte offset
       }

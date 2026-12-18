@@ -92,7 +92,7 @@ export function ProjectView({ name }: { name: string }) {
 
   return (
     <section className="page project">
-      <BackLink href="/new" label={tr("New chat")} />
+      <BackLink href="/" label={tr("New chat")} />
       <header className="project-head">
         <div>
           <p className="crumbs">{tr("Project")}</p>

@@ -4,11 +4,13 @@ import path from "node:path";
 import { parseCsv } from "./csv.js";
 import { describeRecords, readRecords, type Records } from "./records.js";
 import { compactionDone, compactLater, readConversation, saveConversation, type Conversation } from "./conversation.js";
+import { PRODUCTS } from "../etl/database.js";
+import { getTarget } from "../etl/targets.js";
 import { cleanMermaid, drawWithModel, readErTables, schemaDiagram, tableBlocks } from "./diagram.js";
 import { BATCH_COLUMNS, generateBatch, type Batch, type RunCache } from "./generator.js";
 import { guardrail, isPlainSchemaRequest, redactPii, RejectedError } from "./guardrail.js";
 import { CHANGE_QUESTION, isSameDesign, readAnswer, readRowCount, SAMPLE_ROWS, sampleOf, scaleRows, stageQuestion, totalRows, withRowsOf, type Guide, type GuideStage } from "./guide.js";
-import { intake, isPlainDiagramRequest, questionText, type Intake, type Question } from "./intake.js";
+import { asksForNewSchema, intake, isPlainDiagramRequest, questionText, type Intake, type Question } from "./intake.js";
 import { askModel, type AskLlm } from "./llm.js";
 import { createLog, withLog, type Log, type LogEntry } from "./log.js";
 import { mergeTable, partName, removeParts } from "./merger.js";
@@ -16,7 +18,7 @@ import { research } from "./research.js";
 import type { Dataset } from "./schema.js";
 import { keepSchemaOnly, readSqlTables, type DrawnTable } from "./sql-tables.js";
 import { createEntry } from "./timeline.js";
-import { writeSql } from "./sql-query.js";
+import { databaseFor, writeSql } from "./sql-query.js";
 import { createSample, createVersion, readLatestSchema, readSchema, removeSample, versionDir } from "./storage.js";
 
 const BATCH_ROWS = 1000;
@@ -52,7 +54,7 @@ export interface RunInput {
   version?: string;
   /** What the same chat did in other projects, whose memory is kept apart. Redacted. */
   otherProjects?: string;
-  /** The first message of a chat started from a domain card: schema, sample and row count are confirmed one by one. */
+  /** The first message of a chat started from a domain card: schema, sample and row count are confirmed one by one. A message that asks for a new schema starts the same. */
   guided?: boolean;
 }
 
@@ -295,7 +297,9 @@ export async function runPipeline(
     await compactionDone(project);
     conversation = await readConversation(project);
     const save = (changes: Partial<Conversation>) => saveConversation(project, (conversation = { ...conversation!, ...changes }));
-    if (guided) await save({ guide: { stage: "schema", draft: null } });
+    // Started from a card, or by asking for a schema before the project has any tables.
+    const starts = guided || (!conversation.guide && !conversation.design && asksForNewSchema(prompt) && !(await readLatestSchema(project)));
+    if (starts) await save({ guide: { stage: "schema", draft: null } });
     const guide = conversation.guide;
     const draft = guide?.draft ?? undefined;
     const current = draft ?? (await readLatestSchema(project));
@@ -428,8 +432,9 @@ export async function runPipeline(
       const drawn = attached.tables.length || dataset ? attached : readSqlTables([request, conversation.design].join("\n"));
       const tables: DrawnTable[] = drawn.tables.length ? drawn.tables : dataset?.tables ?? readErTables(cleanMermaid(conversation.design, "er") ?? "");
       const earlier = conversation.messages.slice(-2).map((m) => `${m.role}: ${m.text}`).join("\n");
+      const target = getTarget(project);
       const answer = tables.length
-        ? await writeSql(withLog(ask, log, "sql"), describeTables(tables), tables.map((t) => t.name), `${earlier && `Earlier messages, only to understand words such as "that":\n${earlier}\n\nWrite the SQL for:\n`}${drawn.tables.length ? drawn.rest : request}`)
+        ? await writeSql(withLog(ask, log, "sql"), describeTables(tables), tables.map((t) => t.name), `${earlier && `Earlier messages, only to understand words such as "that":\n${earlier}\n\nWrite the SQL for:\n`}${drawn.tables.length ? drawn.rest : request}`, databaseFor(drawn.sql, target && PRODUCTS[target.dialect]))
         : { sql: "", explanation: "There are no tables yet. Describe the tables you need, or attach a .sql file, and I can write the query." };
       const text = [answer.explanation, answer.sql].filter(Boolean).join("\n");
       const updated = await remember([{ role: "user", text: attached.rest.slice(0, MAX_REMEMBERED) }, { role: "assistant", text }], { openRequests: [], questionsAsked: 0, design: attached.sql || conversation.design }, { tables: tables.map((t) => t.name).filter((t) => new RegExp(`\\b${t}\\b`, "i").test(answer.sql)) });

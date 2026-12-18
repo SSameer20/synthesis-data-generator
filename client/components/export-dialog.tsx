@@ -126,14 +126,14 @@ export function ExportDialog({ project, version, onClose }: Props) {
           {mode === "paste" ? (
             <>
               <label htmlFor="connection-name">{tr("Name")}</label>
-              <input id="connection-name" autoFocus maxLength={40} autoComplete="off" placeholder={tr("e.g. {example}", { example: "local-postgres" })} value={name} onChange={(e) => setName(e.target.value)} />
+              <input id="connection-name" autoFocus maxLength={40} autoComplete="off" placeholder={tr("e.g. {example}", { example: "demo-sql-server" })} value={name} onChange={(e) => setName(e.target.value)} />
               <label htmlFor="connection-url">{tr("Connection string")}</label>
               <input
                 id="connection-url"
                 type="password"
                 autoComplete="off"
                 spellCheck={false}
-                placeholder="postgresql://user:password@host:5432/database"
+                placeholder="sqlserver://user:password@host:1433/database"
                 value={url}
                 onChange={(e) => setUrl(e.target.value)}
               />
@@ -141,7 +141,7 @@ export function ExportDialog({ project, version, onClose }: Props) {
                 <input type="checkbox" checked={createDatabase} onChange={(e) => setCreateDatabase(e.target.checked)} />
                 <span>{rich("Create a new database {database} on this server", { database: <code>{database}</code> })}</span>
               </label>
-              <p className="hint">{tr("PostgreSQL or MySQL. Saved on the server under this name; the string itself is never shown again.")}</p>
+              <p className="hint">{tr("SQL Server, PostgreSQL or MySQL. Saved on the server under this name; the string itself is never shown again.")}</p>
             </>
           ) : (
             <>

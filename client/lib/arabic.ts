@@ -51,15 +51,6 @@ export const ARABIC = {
   "Split for retry": "مقسّمة لإعادة المحاولة",
   Latest: "الأحدث",
 
-  // Landing page
-  "Open the app": "افتح التطبيق",
-  "Realistic test data from a short description": "بيانات اختبار واقعية من وصف قصير",
-  "Say what you need or add your schema. Synthesis creates related tables you can check, download as CSV or export to your database.": "صف ما تحتاجه أو أضف مخططك. ينشئ Synthesis جداول مترابطة يمكنك مراجعتها أو تنزيلها بصيغة CSV أو تصديرها إلى قاعدة بياناتك.",
-  "Generate data": "ولّد البيانات",
-  "Set up a model": "إعداد نموذج",
-  "Example: a request and the two related tables it creates": "مثال: طلب والجدولان المترابطان الناتجان عنه",
-  "Online shop with customers and their orders": "متجر إلكتروني فيه عملاء وطلباتهم",
-
   // Sidebar
   "Skip to content": "انتقل إلى المحتوى",
   "Synthesis, home page": "Synthesis، الصفحة الرئيسية",
@@ -391,7 +382,7 @@ export const ARABIC = {
   "e.g. {example}": "مثل {example}",
   "Connection string": "سلسلة الاتصال",
   "Create a new database {database} on this server": "إنشاء قاعدة بيانات جديدة {database} على هذا الخادم",
-  "PostgreSQL or MySQL. Saved on the server under this name; the string itself is never shown again.": "PostgreSQL أو MySQL. تُحفظ على الخادم بهذا الاسم، ولا تُعرض السلسلة نفسها مرة أخرى.",
+  "SQL Server, PostgreSQL or MySQL. Saved on the server under this name; the string itself is never shown again.": "SQL Server أو PostgreSQL أو MySQL. تُحفظ على الخادم بهذا الاسم، ولا تُعرض السلسلة نفسها مرة أخرى.",
   Connection: "الاتصال",
   "(capacity checks only)": "(لفحص السعة فقط)",
   "(used by {projects})": "(يستخدمه {projects})",

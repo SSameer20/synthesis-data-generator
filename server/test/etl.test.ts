@@ -78,14 +78,105 @@ test("dialects: types, keys and inserts for Postgres and MySQL", () => {
   assert.match(my, /`email` VARCHAR\(255\) NOT NULL/); // unique, so it can be indexed
   assert.match(my, /`joined` DATETIME NOT NULL/);
   assert.match(my, /UNIQUE \(`email`\)/);
-  assert.match(dialect.insertSql("postgres", orders, 2), /\(\$6, \$7, \$8, \$9, \$10\)\nON CONFLICT DO NOTHING$/);
-  assert.match(dialect.insertSql("mysql", orders, 1), /^INSERT IGNORE INTO `orders`/);
+  assert.match(dialect.insertSql("postgres", dataset, orders, 2), /\(\$6, \$7, \$8, \$9, \$10\)\nON CONFLICT DO NOTHING$/);
+  assert.match(dialect.insertSql("mysql", dataset, orders, 1), /^INSERT IGNORE INTO `orders`/);
   assert.deepEqual(dialect.foreignKeys("postgres", dataset).map((f) => f.name), ["fk_users_manager_id", "fk_orders_user_id"]);
   assert.equal(dialect.toDbValue("mysql", users.columns[3], "2025-01-02T03:04:05Z"), "2025-01-02 03:04:05");
   assert.equal(dialect.toDbValue("mysql", users.columns[2], "true"), 1);
   assert.equal(dialect.normalize(users.columns[3], "2025-01-02 08:34:05+05:30"), "2025-01-02T03:04:05.000Z");
   assert.equal(dialect.normalize(orders.columns[2], "10.5000"), dialect.normalize(orders.columns[2], "10.50"));
   assert.equal(dialect.batchRows({ ...orders, columns: Array(300).fill(orders.columns[0]) }), 100);
+});
+
+test("SQL Server: types, keys, inserts, pages and connection strings", () => {
+  const email = { ...users, columns: users.columns.map((c) => (c.name === "email" ? { ...c, nullable: true } : c)) };
+  const ddl = dialect.createTableSql("sqlserver", { tables: [email, orders] }, email);
+  for (const part of ["[id] UNIQUEIDENTIFIER NOT NULL", "[email] NVARCHAR(255)", "[active] BIT NOT NULL", "[joined] DATETIME2(0) NOT NULL", "PRIMARY KEY ([id])"]) assert.ok(ddl.includes(part), ddl);
+  // Two empty cells are fine in a unique column, as in the other databases.
+  assert.match(ddl, /\n\);\nCREATE UNIQUE INDEX \[uq_users_email\] ON \[users\] \(\[email\]\) WHERE \[email\] IS NOT NULL$/);
+  assert.match(dialect.createTableSql("sqlserver", dataset, users), /UNIQUE \(\[email\]\)/);
+  const insert = dialect.insertSql("sqlserver", dataset, orders, 500);
+  assert.match(insert, /FROM OPENJSON\(@p1\) WITH \(\[id\] BIGINT '\$\[0\]', \[user_id\] UNIQUEIDENTIFIER '\$\[1\]'/);
+  assert.match(insert, /WHERE NOT EXISTS \(SELECT 1 FROM \[orders\] AS x WHERE x\.\[id\] = v\.\[id\]\)$/);
+  assert.deepEqual(dialect.insertParams("sqlserver", users, [[U[0], 'a"é', "true", "2025-01-02T03:04:05Z", ""]]), [JSON.stringify([[U[0], 'a"é', true, "2025-01-02 03:04:05", null]])]);
+  assert.equal(dialect.limited("sqlserver", "SELECT [id] FROM [t] ORDER BY [id]", 5), "SELECT TOP (5) [id] FROM [t] ORDER BY [id]");
+  assert.equal(dialect.quote("sqlserver", "a]b"), "[a]]b]");
+  assert.equal(dialect.normalize(users.columns[3], new Date("2025-01-02T03:04:05Z")), "2025-01-02T03:04:05.000Z");
+
+  const parse = (text: string) => targets.urlInput.parse(text);
+  assert.equal(parse("Server=localhost,1433;Database=shop;User Id=sa;Password=P@ss/w#rd=1;TrustServerCertificate=True;"), "sqlserver://sa:P%40ss%2Fw%23rd%3D1@localhost:1433/shop?trustServerCertificate=true");
+  assert.equal(parse("Data Source=.\\SQLEXPRESS;Initial Catalog=shop;User ID=sa;Password={a;b}"), "sqlserver://sa:a%3Bb@localhost/shop?instance=SQLEXPRESS");
+  assert.equal(parse("jdbc:sqlserver://db.local:1433;databaseName=shop;user=sa;password=x;encrypt=false"), "sqlserver://sa:x@db.local:1433/shop?encrypt=false");
+  assert.equal(parse("Server=tcp:x.database.windows.net,1433;Database=a b;User Id=u;Password=p;Encrypt=True"), "sqlserver://u:p@x.database.windows.net:1433/a%20b?encrypt=true");
+  assert.equal(targets.canLoad("sqlserver://u:p@h/x") && !targets.canLoad("oracle://u:p@h/x"), true);
+});
+
+test("SQL Server: the agent empties, recreates, loads and links tables with T-SQL only", async () => {
+  await writeVersion("mssql-shop", "v1", dataset, { users: usersCsv, orders: ordersCsv });
+  const source = await readSource("mssql-shop", "v1");
+  const rows: Record<string, any[]> = { users: [{ old: 1 }], orders: [] };
+  const ran: string[] = [];
+  // A small stand-in for the server. It answers what the agent asks; it does not check the SQL.
+  const db: any = {
+    dialect: "sqlserver", close: async () => {},
+    query: async (sql: string, params: any[] = []) => {
+      ran.push(sql);
+      const table = /(?:FROM|INTO|TABLE) \[(\w+)\]/.exec(sql)?.[1]!;
+      if (sql.includes("INFORMATION_SCHEMA.COLUMNS")) return [...users.columns.map((c) => ({ table_name: "users", column_name: c.name })), { table_name: "orders", column_name: "id" }];
+      if (sql.includes("sys.foreign_keys")) return [{ table: "orders", name: "fk_orders_user_id", parent: "users" }, { table: "invoices", name: "fk_invoices_user", parent: "users" }, { table: "a", name: "other", parent: "b" }];
+      if (sql.startsWith("TRUNCATE")) rows[table] = [];
+      if (sql.startsWith("INSERT")) {
+        const columns = source.dataset.tables.find((t) => t.name === table)!.columns;
+        for (const r of JSON.parse(params[0])) if (!rows[table].some((x) => x.id === r[0])) rows[table].push(Object.fromEntries(columns.map((c, i) => [c.name, r[i]])));
+      }
+      if (sql.includes("NOT EXISTS") && sql.startsWith("SELECT COUNT")) return [{ n: 0 }];
+      if (sql.startsWith("SELECT COUNT")) return [{ n: rows[table].length }];
+      if (sql.startsWith("SELECT")) return sql.includes(" > @p1") ? [] : rows[table];
+      return [];
+    },
+  };
+  const ask = (async (schema: any) => schema.parse({ tool: schema.shape.tool.options[0], reason: "test" })) as any;
+  const fits = async () => ({ ok: true, decision: "safe", summary: "", expectedBytes: 1, tables: [], steps: [], limits: [], freedBytes: 0 }) as any;
+  const result = await runEtl(db, source, ask, () => {}, { onStep: () => {}, onTables: () => {} }, { checkCapacity: fits });
+  assert.equal(result.ok, true, result.issues.join());
+  assert.deepEqual(result.tables.map((t) => [t.name, t.action, t.targetRows]), [["users", "empty", 3], ["orders", "recreate", 4]]);
+  const drops = ran.filter((s) => s.includes("DROP CONSTRAINT"));
+  assert.deepEqual(drops.map((s) => /EXISTS \[(\w+)\]/.exec(s)![1]), ["fk_orders_user_id", "fk_invoices_user"]); // both block TRUNCATE and DROP
+  assert.ok(ran.includes("TRUNCATE TABLE [users]") && ran.includes("DROP TABLE [orders]"));
+  assert.deepEqual(ran.filter((s) => /\bLIMIT\b|CASCADE|ON CONFLICT|IGNORE|`|\$\d/.test(s)), []);
+  if (process.env.TSQL_OUT) await writeFile(process.env.TSQL_OUT, JSON.stringify(ran));
+});
+
+test("SQL Server schema reference: types, keys and names from several schemas", async () => {
+  const answers: [RegExp, any[]][] = [
+    [/FROM sys\.tables/, [{ id: 1, schema: "dbo", name: "users", rows: "12", comment: "People" }, { id: 2, schema: "sales", name: "orders", rows: 5, comment: null }, { id: 3, schema: "sales", name: "users", rows: 0, comment: null }]],
+    [/FROM sys\.columns/, [
+      { id: 1, name: "id", type: "int", length: 4, precision: 10, scale: 0, nullable: false, comment: null },
+      { id: 1, name: "email", type: "nvarchar", length: 300, precision: 0, scale: 0, nullable: false, comment: null },
+      { id: 2, name: "user_id", type: "int", length: 4, precision: 10, scale: 0, nullable: true, comment: null },
+      { id: 2, name: "total", type: "decimal", length: 9, precision: 12, scale: 2, nullable: true, comment: "with tax" },
+      { id: 2, name: "note", type: "varchar", length: -1, precision: 0, scale: 0, nullable: true, comment: null },
+      { id: 3, name: "id", type: "uniqueidentifier", length: 16, precision: 0, scale: 0, nullable: false, comment: null },
+      { id: 99, name: "x", type: "int", length: 4, precision: 10, scale: 0, nullable: false, comment: null }]],
+    [/FROM sys\.indexes/, [{ id: 1, name: "PK_users", isKey: true, column: "id" }, { id: 1, name: "UQ_email", isKey: false, column: "email" }]],
+    [/FROM sys\.foreign_keys/, [{ id: 2, name: "FK_orders_users", column: "user_id", parent: 1, parentColumn: "id" }]],
+    [/FROM sys\.check_constraints/, [{ id: 2, name: "CK_total", definition: "([total]>=(0))" }]],
+  ];
+  const db: any = { dialect: "sqlserver", query: async (sql: string) => answers.find(([p]) => p.test(sql))![1] };
+  const sql = introspect.snapshotToSql(await introspect.readSchemaSnapshot(db, "prod"), "erp");
+  for (const part of ["database prod (SQL Server)", "[email] nvarchar(150) NOT NULL", "[total] decimal(12,2)", "[note] varchar(max)", "CREATE TABLE [sales_users]", "CONSTRAINT [PK_users] PRIMARY KEY ([id])", "CONSTRAINT [UQ_email] UNIQUE ([email])", "CONSTRAINT [CK_total] CHECK ([total]>=(0))", "FOREIGN KEY ([user_id]) REFERENCES [users] ([id])", "-- orders.total: with tax"]) assert.ok(sql.includes(part), `${part}\n${sql}`);
+  const { readSqlTables } = await import("../src/pipeline/sql-tables.js");
+  const read = readSqlTables(sql).tables;
+  assert.deepEqual(read.map((t) => t.name), ["users", "orders", "sales_users"]);
+  assert.equal(read[1].columns[0].references, "users");
+});
+
+test("SQL is written for the right database", async () => {
+  const { asksForSql, databaseFor } = await import("../src/pipeline/sql-query.js");
+  for (const t of ["write a SQL Server query to get the top 5 users", "give me T-SQL for monthly revenue", "write a mssql query for users"]) assert.ok(asksForSql(t), t);
+  for (const t of ["export this to SQL Server", "create a SQL Server database of shops"]) assert.ok(!asksForSql(t), t);
+  assert.equal(databaseFor("CREATE TABLE a (id INT IDENTITY(1,1), n NVARCHAR(20))", "MySQL"), "SQL Server");
+  assert.deepEqual([databaseFor("CREATE TABLE a (id INT)", "SQL Server"), databaseFor("")], ["SQL Server", "PostgreSQL"]);
 });
 
 test("source check leaves out rows the target would refuse", async () => {

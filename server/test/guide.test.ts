@@ -179,6 +179,28 @@ test("guided chat: counts per table keep the approved design", async () => {
   assert.deepEqual(reply.result!.tables.map((t) => t.writtenRows), [3, 50, 60]);
 });
 
+test("asking for a schema in any chat starts the review; other requests do not", async () => {
+  const { asksForNewSchema } = await import("../src/pipeline/intake.js");
+  for (const t of ["create a schema for a hospital", "Generate hospital schema", "design a database schema for an airline with 300 planes"]) assert.ok(asksForNewSchema(t), t);
+  for (const t of ["I want a schema design", "create a schema", "create a schema for a shop with 100 records", "show me the schema", "don't create a schema for shops", "create schema for this\nCREATE TABLE a (id INT);", 'create a schema for my shop\n\nAttached file "a.csv":\nid']) assert.ok(!asksForNewSchema(t), t);
+  const { conversation, reply } = await send("create a schema for a toy shop", fakeLlm());
+  assert.deepEqual([reply.status, reply.guide], ["needs_input", "schema"]);
+  assert.match(reply.diagram!, /^erDiagram/);
+  assert.deepEqual(await versions(conversation.project), []); // no rows before the user approves
+});
+
+test("design mistakes with one sensible fix are repaired, not sent back", async () => {
+  const { findSchemaProblems, normalizeDataset } = await import("../src/pipeline/schema.js");
+  // As in the bank card: 5,000 transactions with a "unique" account, whose key has another type.
+  const bank = normalizeDataset({ tables: [
+    { name: "accounts", description: "", rows: 500, columns: [col("id", "integer", { primaryKey: true }), col("active", "boolean", { unique: true }), col("code", "integer", { unique: true, min: "1", max: "99" })] },
+    { name: "transactions", description: "", rows: 5000, columns: [col("id", "integer", { primaryKey: true }), col("account_id", "string", { references: "accounts", unique: true })] },
+    { name: "profiles", description: "", rows: 500, columns: [col("id", "integer", { primaryKey: true }), col("account_id", "integer", { references: "accounts", unique: true })] },
+  ] });
+  assert.deepEqual(findSchemaProblems(bank), []);
+  assert.deepEqual([bank.tables[1].columns[1].unique, bank.tables[1].columns[1].type, bank.tables[2].columns[1].unique], [false, "integer", true]);
+});
+
 test("guided chat in Arabic: the introduction and the question are translated, picks are understood", async () => {
   const { conversation, reply } = await send("صمم متجرًا", fakeLlm(), undefined, true);
   assert.match(reply.text, /^عربي Here is the schema.*\nعربي Is this schema OK\?$/);

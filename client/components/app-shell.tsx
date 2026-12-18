@@ -46,7 +46,7 @@ interface Shell {
   };
 }
 
-/** Outside the component, which starts anew after a visit to the landing page. Only the browser writes to it. */
+/** Outside the component, so drafts survive when it starts anew. Only the browser writes to it. */
 const savedDrafts = new Map<string, Draft>();
 
 const ShellContext = createContext<Shell | null>(null);
@@ -158,14 +158,14 @@ export function AppShell({ children }: { children: ReactNode }) {
       const { id } = deleting.chat;
       await deleteConversation(id);
       drafts.current.delete(id);
-      if (pathname === `/${id}`) router.replace("/new");
+      if (pathname === `/${id}`) router.replace("/");
     } else {
       const { project } = deleting;
       await deleteProject(project);
       for (const draft of drafts.current.values()) if (draft.project === project) draft.project = draft.version = undefined;
       setRenames(renames + 1);
       const page = projectPage(project);
-      if (selected === project || selected?.startsWith(`${project}/`) || pathname === page || pathname.startsWith(`${page}/`)) router.replace("/new");
+      if (selected === project || selected?.startsWith(`${project}/`) || pathname === page || pathname.startsWith(`${page}/`)) router.replace("/");
     }
     setDeleting(null);
     void refresh();
@@ -191,7 +191,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               <Icon name="panel" />
             </button>
           </div>
-          <Link href="/new" className="new-chat" aria-current={pathname === "/new" ? "page" : undefined} title={tr("New chat")}><span className="label">{tr("New chat")}</span><Icon name="plus" /></Link>
+          <Link href="/" className="new-chat" aria-current={pathname === "/" ? "page" : undefined} title={tr("New chat")}><span className="label">{tr("New chat")}</span><Icon name="plus" /></Link>
 
           <nav className="sections" aria-label={tr("Main")}>
             {error && <p className="hint error-text label">{msg(error)}</p>}

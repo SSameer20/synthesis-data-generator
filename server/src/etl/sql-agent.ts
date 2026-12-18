@@ -18,12 +18,12 @@ export interface SchemaPlan {
   statements: string[];
 }
 
-const currentSchema = (db: Db) => (db.dialect === "postgres" ? "current_schema()" : "database()");
+const currentSchema = (db: Db) => ({ postgres: "current_schema()", mysql: "database()", sqlserver: "SCHEMA_NAME()" })[db.dialect];
 
-/** SQL agent tool inspect_target: which tables exist, their columns and row counts. */
+/** SQL agent tool inspect_target: which tables exist, their columns and row counts. Catalog names in capitals, as SQL Server may be case sensitive. */
 export async function inspectTarget(db: Db, dataset: Dataset): Promise<TargetTable[]> {
   const columns = await db.query<{ table_name: string; column_name: string }>(
-    `SELECT table_name AS table_name, column_name AS column_name FROM information_schema.columns WHERE table_schema = ${currentSchema(db)}`,
+    `SELECT TABLE_NAME AS table_name, COLUMN_NAME AS column_name FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = ${currentSchema(db)}`,
   );
   return Promise.all(
     dataset.tables.map(async (t) => {
@@ -62,7 +62,7 @@ export function planSchema(db: Db, dataset: Dataset, target: TargetTable[]): Sch
       plan.statements.push(`DROP TABLE ${quote(d, table.name)}${d === "postgres" ? " CASCADE" : ""}`, createTableSql(d, dataset, table));
     } else if (found.rows > 0) {
       plan.tables.push({ name: table.name, action: "empty", reason: `Same columns, ${found.rows} old rows` });
-      plan.statements.push(d === "postgres" ? `TRUNCATE ${quote(d, table.name)}` : `DELETE FROM ${quote(d, table.name)}`);
+      plan.statements.push(d !== "mysql" ? `TRUNCATE TABLE ${quote(d, table.name)}` : `DELETE FROM ${quote(d, table.name)}`);
     } else {
       plan.tables.push({ name: table.name, action: "keep", reason: "Same columns, empty" });
     }
@@ -70,9 +70,19 @@ export function planSchema(db: Db, dataset: Dataset, target: TargetTable[]): Sch
   return plan;
 }
 
-/** Foreign keys on the given tables, from the database's catalog. */
+/**
+ * Foreign keys on the given tables, from the database's catalog. On SQL Server also those of other tables that
+ * point to them: it has no DROP TABLE ... CASCADE and no switch to turn the checks off.
+ */
 async function existingForeignKeys(db: Db, tables: string[]): Promise<{ table: string; name: string }[]> {
   if (!tables.length) return [];
+  if (db.dialect === "sqlserver") {
+    const keys = await db.query<{ table: string; name: string; parent: string }>(
+      `SELECT OBJECT_NAME(parent_object_id) AS [table], name, OBJECT_NAME(referenced_object_id) AS parent
+       FROM sys.foreign_keys WHERE schema_id = SCHEMA_ID()`,
+    );
+    return keys.filter((k) => tables.includes(k.table) || tables.includes(k.parent)).map(({ table, name }) => ({ table, name }));
+  }
   const rows = await db.query<{ table_name: string; constraint_name: string }>(
     `SELECT table_name AS table_name, constraint_name AS constraint_name FROM information_schema.table_constraints
      WHERE constraint_type = 'FOREIGN KEY' AND table_schema = ${currentSchema(db)}`,
@@ -85,7 +95,7 @@ export async function applySchema(db: Db, dataset: Dataset, target: TargetTable[
   const d = db.dialect;
   const old = await existingForeignKeys(db, target.filter((t) => t.exists).map((t) => t.name));
   for (const fk of old) {
-    await run(db, d === "postgres"
+    await run(db, d !== "mysql"
       ? `ALTER TABLE ${quote(d, fk.table)} DROP CONSTRAINT IF EXISTS ${quote(d, fk.name)}`
       : `ALTER TABLE ${quote(d, fk.table)} DROP FOREIGN KEY ${quote(d, fk.name)}`);
   }

@@ -1,4 +1,5 @@
 import PDFDocument from "pdfkit";
+import { PRODUCTS, type Dialect } from "./database.js";
 import type { BatchInfo } from "./etl-agent.js";
 import type { ExportJob } from "./exports.js";
 
@@ -154,7 +155,7 @@ export function exportReport(job: ExportJob): Promise<Buffer> {
   doc.font("Helvetica").fontSize(9).fillColor(COLORS.accent).text("ETL REPORT", MARGIN, MARGIN);
   doc.moveDown(0.3);
   doc.font("Helvetica-Bold").fontSize(20).fillColor(COLORS.text).text(job.name, { width });
-  doc.font("Helvetica").fontSize(10).fillColor(COLORS.muted).text(`${job.project} / ${job.version}  to  ${job.target.label} (${job.target.dialect === "postgres" ? "PostgreSQL" : "MySQL"})`);
+  doc.font("Helvetica").fontSize(10).fillColor(COLORS.muted).text(`${job.project} / ${job.version}  to  ${job.target.label} (${PRODUCTS[job.target.dialect as Dialect] ?? job.target.dialect})`);
   doc.moveDown(0.6);
   const badgeY = doc.y;
   doc.roundedRect(MARGIN, badgeY, 150, 22, 4).fill(status.color);

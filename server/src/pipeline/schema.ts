@@ -57,8 +57,27 @@ export function getTable(dataset: Dataset, tableName: string): Table {
   return table;
 }
 
-/** Drops settings that have no effect, which is cheaper than asking the model to fix them. */
+/**
+ * Drops settings that have no effect and repairs the ones with a single sensible fix. Small models repeat
+ * such mistakes however often they are sent back.
+ */
 export function normalizeDataset(dataset: Dataset): Dataset {
+  const repair = (table: Table, c: Column): Column => {
+    const parent = c.references && !c.primaryKey ? dataset.tables.find((t) => t.name === c.references) : undefined;
+    if (parent) {
+      const key = parent.columns.find((p) => p.primaryKey);
+      return {
+        ...c,
+        type: key?.type ?? c.type,
+        // 5,000 transactions of 500 accounts: the rows asked for say it is not one-to-one.
+        unique: c.unique && parent !== table && table.rows <= parent.rows,
+      };
+    }
+    if (c.primaryKey || !c.unique || c.type === "uuid") return c;
+    const canBeUnique = (c.type === "string" || c.type === "integer") && !c.allowedValues?.length;
+    const tooNarrow = canBeUnique && c.type === "integer" && c.max && Number(c.min || 1) + table.rows - 1 > Number(c.max);
+    return { ...c, unique: canBeUnique, max: tooNarrow ? null : c.max };
+  };
   const normalizeColumn = (c: Column): Column => {
     const key = isKey(c);
     const allowedValues = key || c.type === "boolean" || !c.allowedValues?.length ? null : c.allowedValues;
@@ -76,7 +95,7 @@ export function normalizeDataset(dataset: Dataset): Dataset {
       notBefore: (ranged && !(c.type === "integer" && c.unique) && c.notBefore) || null,
     };
   };
-  return { tables: dataset.tables.map((t) => ({ ...t, columns: t.columns.map(normalizeColumn) })) };
+  return { tables: dataset.tables.map((t) => ({ ...t, columns: t.columns.map((c) => normalizeColumn(repair(t, c))) })) };
 }
 
 /** Checks what zod cannot: relations and rules the generator is unable to satisfy. */

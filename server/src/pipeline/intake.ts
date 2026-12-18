@@ -2,6 +2,7 @@ import * as z from "zod";
 import type { Conversation } from "./conversation.js";
 import { cleanMermaid, type DiagramKind } from "./diagram.js";
 import type { AskLlm } from "./llm.js";
+import { ABILITIES } from "./guardrail.js";
 import { recordQuerySchema } from "./records.js";
 import type { Dataset } from "./schema.js";
 import { asksForSql, isSqlOrRowsUnclear, pickedSqlOrRows, SQL_OR_ROWS } from "./sql-query.js";
@@ -60,7 +61,7 @@ First pick the intent of the latest message. Judge what the user wants to end up
 - show_schema: to see, understand or get an explanation of the existing tables, or of tables in an attached file, as a whole, their design or how they relate. "What is the schema design?" means this project's schema, not a definition.
 - propose: a new design or a change to look at first, without data. Always draw the full design, unchanged tables included.
 - architecture: how the app or system behind the data works, its parts or flow.
-- chat: anything else, such as a greeting, thanks or a question about a detail ("how many orders are there?", "what is this column?").
+- chat: anything else, such as a greeting, thanks or a question about a detail ("how many orders are there?", "what is this column?"). Also what the app can do, and anything outside it: answer kindly, never refuse with a rule; say in one sentence what you can help with. The app can ${ABILITIES}. Exporting is started with the Export button of a project; databases are added in Settings. Never claim that something was inserted or exported unless the message contains the details of that job.
 A question that only asks for information is never create, and neither is a message that says no data is needed.
 Then fill the fields. Unless the intent is create: request = "", tables and removed empty.
 - reply: null for create, and null when you ask questions. Put names of tables, columns, projects, versions, files and export jobs in \`backticks\`. Otherwise answer in simple words, at most 3 sentences. For show_schema, say what the tables are for and how they connect; the user sees a diagram below your reply.
@@ -103,6 +104,19 @@ const PLAIN_WORDS = new Set("a an and can could create current data database db 
 
 /** A diagram request made only of everyday words. It cannot carry an attack, and small models sometimes block it. */
 export const isPlainDiagramRequest = (message: string) => asksForDiagram(message) !== null && (message.toLowerCase().replace(/'/g, "").match(/[^\s,.?!/-]+/g) ?? []).every((word) => PLAIN_WORDS.has(word));
+
+const NEW_SCHEMA = /\b(create|generate|design|make|build|propose|draft|need|want|give)\b[^.\n]{0,60}\bschemas?\b/i;
+
+/**
+ * "Create a schema for a hospital": a new design, which the user reviews before any rows are made. Not when rows
+ * are asked for too, when tables or files come with it, or when it does not say what the schema is about.
+ */
+export function asksForNewSchema(message: string): boolean {
+  const typed = message.split(/\n\n(?:Attached file|Tagged|Capacity check) /)[0];
+  if (typed !== message || !NEW_SCHEMA.test(typed) || /\b(rows?|records?|quer(?:y|ies)|don'?t|no|not)\b/i.test(typed) || asksForSql(typed) || readSqlTables(typed).tables.length) return false;
+  return (typed.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).some((word) => word.length > 2 && !PLAIN_WORDS.has(word) && !NEW_SCHEMA_WORDS.has(word));
+}
+const NEW_SCHEMA_WORDS = new Set("new sample build propose draft good nice simple sql server postgres postgresql mysql some any kind same again hello please first then".split(" "));
 
 /** Turns any user-written name into a valid table or column name, keeping its case. */
 export function toName(text: string, fallback: string): string {

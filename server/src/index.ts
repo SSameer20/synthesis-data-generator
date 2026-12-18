@@ -312,7 +312,7 @@ app.put("/api/projects/:name/target", async (req, res) => {
   const project = req.params.name;
   const input = targetSchema.safeParse(req.body);
   if (!input.success) {
-    res.status(400).json({ error: "Give the connection a name of up to 40 characters, and use a postgresql:// or mysql:// connection string with a host." });
+    res.status(400).json({ error: "Give the connection a name of up to 40 characters, and use a sqlserver://, postgresql:// or mysql:// connection string with a host. SQL Server also takes Server=...;Database=...;User Id=...;Password=..." });
     return;
   }
   if (!(await projectExists(project))) {

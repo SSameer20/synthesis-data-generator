@@ -251,7 +251,7 @@ export interface Targets {
   /** Saved connections by name. Connection strings never reach the browser. */
   connections: {
     id: string; name: string; dialect: Dialect; projects: string[];
-    /** The ETL agent can load into it (PostgreSQL, MySQL); the others get capacity checks only. */
+    /** The ETL agent can load into it (SQL Server, PostgreSQL, MySQL); the others get capacity checks only. */
     exportable: boolean;
     /** Databases whose schema was read as a reference; never export targets. */
     sources: string[];

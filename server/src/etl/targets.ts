@@ -55,16 +55,48 @@ export function maskUrl(url: string): string {
   return decodeURIComponent(u.toString());
 }
 
-/** "SaaS-dataset" becomes "saas_dataset": valid unquoted in both databases. */
+/** "SaaS-dataset" becomes "saas_dataset": valid unquoted in every database. */
 export function toDatabaseName(project: string): string {
   const name = project.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 60);
   return /^[a-z]/.test(name) ? name : `db_${name}`.slice(0, 60);
+}
+
+const isYes = (value: string | undefined) => /^(true|yes|1)$/i.test(value ?? "");
+
+/**
+ * SQL Server tools hand out "Server=host,1433;Database=x;User Id=sa;Password=..." (ADO.NET) or
+ * "jdbc:sqlserver://host:1433;databaseName=x;user=sa;password=...". Both become a sqlserver:// URL; other text stays.
+ */
+export function toUrl(text: string): string {
+  const jdbc = /^jdbc:sqlserver:\/\/([^;]*);?/i.exec(text);
+  if (!jdbc && !/^[\w ]+=[^;]*;/.test(text)) return text;
+  const values = new Map<string, string>();
+  for (const [, key, quoted, braced, value] of (jdbc ? text.slice(jdbc[0].length) : text).matchAll(/([\w ]+?)\s*=\s*(?:"([^"]*)"|\{([^}]*)\}|([^;]*))\s*(?:;|$)/g)) {
+    values.set(key.toLowerCase().replaceAll(" ", ""), (quoted ?? braced ?? value).trim());
+  }
+  const get = (...names: string[]) => names.map((n) => values.get(n)).find((v) => v);
+  const server = jdbc?.[1] || get("server", "datasource", "address", "addr", "servername");
+  if (!server) return text;
+  const [, host, instance, port] = /^(?:tcp:)?([^\\,:]*)(?:\\([^,:]*))?(?:[,:]\s*(\d+))?$/.exec(server) ?? [];
+  if (host === undefined) return text;
+  const local = ["", ".", "(local)"].includes(host) ? "localhost" : host;
+  const portNumber = port ?? get("port", "portnumber");
+  const options = new URLSearchParams();
+  const instanceName = instance || get("instancename");
+  if (instanceName && !portNumber) options.set("instance", instanceName);
+  const encrypt = get("encrypt");
+  if (encrypt) options.set("encrypt", String(!/^(false|no|0|optional)$/i.test(encrypt)));
+  if (isYes(get("trustservercertificate"))) options.set("trustServerCertificate", "true");
+  const user = encodeURIComponent(get("userid", "uid", "user", "username") ?? "");
+  const password = encodeURIComponent(get("password", "pwd") ?? "");
+  return `sqlserver://${user}:${password}@${local}${portNumber ? `:${portNumber}` : ""}/${encodeURIComponent(get("database", "initialcatalog", "databasename") ?? "")}${options.size ? `?${options}` : ""}`;
 }
 
 export const urlInput = z
   .string()
   .trim()
   .max(2000)
+  .transform(toUrl)
   .refine((url) => {
     try {
       providerFor(url);
@@ -75,7 +107,7 @@ export const urlInput = z
   }, "Use a postgresql://, mysql://, sqlserver:// or oracle:// connection string with a host.");
 
 /** Products the ETL agent can load into. The others get capacity checks only. */
-export const canLoad = (url: string) => ["postgres", "mysql"].includes(providerFor(url).id);
+export const canLoad = (url: string) => ["postgres", "mysql", "sqlserver"].includes(providerFor(url).id);
 
 export interface Target {
   /** Full connection string to the project's database. Server only. */
@@ -134,8 +166,14 @@ export async function ensureDatabase(url: string, database: string): Promise<boo
   const named = databaseOf(url);
   const db = dialect === "postgres"
     ? await connect(withDatabase(url, named && named !== database ? named : "postgres")).catch(() => connect(withDatabase(url, "postgres")))
-    : await connect(withDatabase(url, ""));
+    : await connect(withDatabase(url, dialect === "sqlserver" ? "master" : ""));
   try {
+    if (dialect === "sqlserver") {
+      const found = await db.query("SELECT 1 AS found FROM sys.databases WHERE name = @p1", [database]);
+      if (found.length) return false;
+      await db.query(`CREATE DATABASE ${quote(dialect, database)}`);
+      return true;
+    }
     if (dialect === "postgres") {
       const found = await db.query("SELECT 1 FROM pg_database WHERE datname = $1", [database]);
       if (found.length) return false;
@@ -219,7 +257,7 @@ function assertNameFree(store: Store, name: string, except?: string) {
 }
 
 function assertCanLoad(url: string) {
-  if (!canLoad(url)) throw new TargetError(`Loading into ${providerFor(url).label} is not supported yet; ask the chat about its capacity instead. Export to PostgreSQL or MySQL.`);
+  if (!canLoad(url)) throw new TargetError(`Loading into ${providerFor(url).label} is not supported yet; ask the chat about its capacity instead. Export to SQL Server, PostgreSQL or MySQL.`);
 }
 
 export async function addConnection(name: string, dialect: ProviderId, url: string): Promise<{ id: string; name: string }> {
@@ -254,7 +292,7 @@ export function renameConnection(id: string, name: string): boolean {
 export function connectionUrl(id: string, database?: string): string | undefined {
   const connection = read().connections.find((c) => c.id === id);
   if (!connection) return undefined;
-  if (database === undefined) return dialectOf(connection.url) === "postgres" ? withDatabase(connection.url, databaseOf(connection.url) || "postgres") : connection.url;
+  if (database === undefined) return providerFor(connection.url).id === "postgres" ? withDatabase(connection.url, databaseOf(connection.url) || "postgres") : connection.url;
   return withDatabase(connection.url, database);
 }
 

@@ -34,6 +34,7 @@ export async function research(ask: AskLlm, log: Log, intake: Intake, userWords:
     : `Request:\n${request}`;
 
   let feedback = "";
+  let reason = "";
   for (let attempt = 1; attempt <= ATTEMPTS; attempt++) {
     try {
       const dataset = normalizeDataset(await ask(datasetSchema, SYSTEM, base + feedback));
@@ -46,10 +47,12 @@ export async function research(ask: AskLlm, log: Log, intake: Intake, userWords:
         problems,
       });
       if (problems.length === 0) return dataset;
+      reason = problems.slice(0, 3).join(" ");
       feedback = `\n\nYour previous schema:\n${JSON.stringify(dataset)}\n\nFix these problems:\n${problems.join("\n")}`;
     } catch (error) {
+      reason = error instanceof Error ? error.message.slice(0, 300) : String(error); // such as a model server that is down
       feedback = `\n\nYour previous reply was invalid: ${String(error).slice(0, 1000)}`;
     }
   }
-  throw new Error(`Research agent could not produce a valid schema.${feedback.slice(-1500)}`);
+  throw new Error(`The schema could not be designed: ${reason} Try again, or describe the tables in other words.`);
 }

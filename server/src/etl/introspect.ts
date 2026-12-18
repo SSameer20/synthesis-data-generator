@@ -1,4 +1,4 @@
-import type { Db } from "./database.js";
+import { PRODUCTS, type Db } from "./database.js";
 import { quote } from "./dialect.js";
 
 const MYSQL_SYSTEM = ["information_schema", "mysql", "performance_schema", "sys"];
@@ -9,6 +9,11 @@ export async function listDatabases(db: Db): Promise<string[]> {
     const rows = await db.query<{ name: string }>(
       "SELECT datname AS name FROM pg_database WHERE NOT datistemplate AND has_database_privilege(datname, 'CONNECT') ORDER BY datname",
     );
+    return rows.map((r) => r.name);
+  }
+  if (db.dialect === "sqlserver") {
+    // The first four are master, tempdb, model and msdb.
+    const rows = await db.query<{ name: string }>("SELECT name FROM sys.databases WHERE database_id > 4 AND state = 0 AND HAS_DBACCESS(name) = 1 ORDER BY name");
     return rows.map((r) => r.name);
   }
   const rows = await db.query<{ name: string }>("SELECT schema_name AS name FROM information_schema.schemata ORDER BY schema_name");
@@ -44,7 +49,7 @@ export interface SchemaSnapshot {
  * No row of data is read.
  */
 export async function readSchemaSnapshot(db: Db, database: string): Promise<SchemaSnapshot> {
-  return db.dialect === "postgres" ? readPostgres(db, database) : readMysql(db, database);
+  return { postgres: readPostgres, mysql: readMysql, sqlserver: readSqlServer }[db.dialect](db, database);
 }
 
 async function readPostgres(db: Db, database: string): Promise<SchemaSnapshot> {
@@ -139,6 +144,66 @@ async function readMysql(db: Db, database: string): Promise<SchemaSnapshot> {
   };
 }
 
+/** Types as written in DDL: lengths count characters, -1 means MAX. */
+function sqlServerType(c: { type: string; length: number; precision: number; scale: number }): string {
+  if (/^(n?var)?(char|binary)$|^nchar$/.test(c.type)) return `${c.type}(${c.length === -1 ? "max" : c.type.startsWith("n") ? c.length / 2 : c.length})`;
+  if (c.type === "decimal" || c.type === "numeric") return `${c.type}(${c.precision},${c.scale})`;
+  return c.type;
+}
+
+/** Every schema of the database, not only dbo. A table name used in two schemas gets its schema in front. */
+async function readSqlServer(db: Db, database: string): Promise<SchemaSnapshot> {
+  const tables = await db.query<{ id: number; schema: string; name: string; rows: string; comment: string | null }>(
+    `SELECT t.object_id AS id, SCHEMA_NAME(t.schema_id) AS [schema], t.name,
+            (SELECT SUM(p.rows) FROM sys.partitions p WHERE p.object_id = t.object_id AND p.index_id IN (0, 1)) AS [rows],
+            (SELECT CAST(e.value AS nvarchar(4000)) FROM sys.extended_properties e WHERE e.class = 1 AND e.major_id = t.object_id AND e.minor_id = 0 AND e.name = 'MS_Description') AS comment
+     FROM sys.tables t WHERE t.is_ms_shipped = 0 AND t.name <> 'sysdiagrams' ORDER BY t.name`,
+  );
+  const names = new Map(tables.map((t) => [t.id, t.schema !== "dbo" && tables.some((o) => o !== t && o.name === t.name) ? `${t.schema}_${t.name}` : t.name]));
+  const columns = await db.query<{ id: number; name: string; type: string; length: number; precision: number; scale: number; nullable: boolean; comment: string | null }>(
+    `SELECT c.object_id AS id, c.name, COALESCE(TYPE_NAME(c.system_type_id), TYPE_NAME(c.user_type_id)) AS type,
+            c.max_length AS length, c.precision, c.scale, c.is_nullable AS nullable, CAST(e.value AS nvarchar(4000)) AS comment
+     FROM sys.columns c LEFT JOIN sys.extended_properties e ON e.class = 1 AND e.major_id = c.object_id AND e.minor_id = c.column_id AND e.name = 'MS_Description'
+     ORDER BY c.object_id, c.column_id`,
+  );
+  const indexes = await db.query<{ id: number; name: string; isKey: boolean; column: string }>(
+    `SELECT i.object_id AS id, i.name, i.is_primary_key AS isKey, c.name AS [column]
+     FROM sys.indexes i JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id AND ic.is_included_column = 0
+     JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
+     WHERE i.is_unique = 1 ORDER BY i.object_id, i.is_primary_key DESC, i.name, ic.key_ordinal`,
+  );
+  const foreign = await db.query<{ id: number; name: string; column: string; parent: number; parentColumn: string }>(
+    `SELECT f.parent_object_id AS id, f.name, COL_NAME(k.parent_object_id, k.parent_column_id) AS [column],
+            f.referenced_object_id AS parent, COL_NAME(k.referenced_object_id, k.referenced_column_id) AS parentColumn
+     FROM sys.foreign_keys f JOIN sys.foreign_key_columns k ON k.constraint_object_id = f.object_id
+     ORDER BY f.parent_object_id, f.name, k.constraint_column_id`,
+  );
+  const checks = await db.query<{ id: number; name: string; definition: string }>("SELECT parent_object_id AS id, name, definition FROM sys.check_constraints ORDER BY name");
+
+  const q = (n: string) => quote("sqlserver", n);
+  /** The columns of each key, in order. */
+  const grouped = <T extends { id: number; name: string }>(rows: T[]): T[][] => {
+    const groups = new Map<string, T[]>();
+    for (const r of rows.filter((r) => names.has(r.id))) groups.set(`${r.id} ${r.name}`, [...(groups.get(`${r.id} ${r.name}`) ?? []), r]);
+    return [...groups.values()];
+  };
+  const list = (columns: string[]) => columns.map(q).join(", ");
+  return {
+    database,
+    dialect: "sqlserver",
+    tables: tables.map((t) => ({ name: names.get(t.id)!, rows: Number(t.rows ?? 0), comment: t.comment })),
+    columns: columns.filter((c) => names.has(c.id)).map((c) => ({ table: names.get(c.id)!, name: c.name, type: sqlServerType(c), nullable: c.nullable, comment: c.comment })),
+    constraints: [
+      ...grouped(indexes).map((parts) => ({ table: names.get(parts[0].id)!, name: parts[0].name, definition: `${parts[0].isKey ? "PRIMARY KEY" : "UNIQUE"} (${list(parts.map((p) => p.column))})` })),
+      ...checks.filter((c) => names.has(c.id)).map((c) => ({ table: names.get(c.id)!, name: c.name, definition: `CHECK ${c.definition}` })),
+      ...grouped(foreign).filter((parts) => names.has(parts[0].parent)).map((parts) => ({
+        table: names.get(parts[0].id)!, name: parts[0].name,
+        definition: `FOREIGN KEY (${list(parts.map((p) => p.column))}) REFERENCES ${q(names.get(parts[0].parent)!)} (${list(parts.map((p) => p.parentColumn))})`,
+      })),
+    ],
+  };
+}
+
 const sqlText = (text: string) => `'${text.replaceAll("'", "''")}'`;
 
 /**
@@ -148,7 +213,7 @@ const sqlText = (text: string) => `'${text.replaceAll("'", "''")}'`;
 export function snapshotToSql(s: SchemaSnapshot, connectionName: string): string {
   const q = (n: string) => quote(s.dialect, n);
   const out = [
-    `-- Schema reference: database ${s.database} (${s.dialect === "postgres" ? "PostgreSQL" : "MySQL"}) on connection "${connectionName}".`,
+    `-- Schema reference: database ${s.database} (${PRODUCTS[s.dialect]}) on connection "${connectionName}".`,
     `-- Read from the catalog only; no rows were read. ${s.tables.length} tables.`,
     "-- Replicate these tables, columns, types, keys and constraints exactly. Row counts are the source's estimates.",
     "",

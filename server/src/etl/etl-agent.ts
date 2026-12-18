@@ -5,7 +5,7 @@ import { eachRow, type Rows } from "../pipeline/csv.js";
 import type { Table } from "../pipeline/schema.js";
 import { checkCapacity, type CapacityCheck } from "./capacity.js";
 import type { Db } from "./database.js";
-import { batchRows, insertSql, normalize, primaryKey, quote, toDbValue } from "./dialect.js";
+import { batchRows, insertParams, insertSql, limited, normalize, placeholder, primaryKey, quote, toDbValue } from "./dialect.js";
 import { runQueue, type Job } from "./queue.js";
 import { checkSource, compactKey, type Source, type SourceCheck } from "./source.js";
 import { addRelationships, applySchema, countRows, inspectTarget, planSchema, type RelationshipResult, type SchemaPlan, type TargetTable } from "./sql-agent.js";
@@ -176,11 +176,7 @@ export async function runEtl(db: Db, source: Source, ask: AskLlm, log: Log, even
 
   const insertRows = async (table: Table, rows: number[]) => {
     const s = source.tables.get(table.name)!;
-    const values = rows.flatMap((i) => {
-      const row = s.rows.at(i)!;
-      return table.columns.map((c, j) => toDbValue(db.dialect, c, row[j]));
-    });
-    await db.query(insertSql(db.dialect, table, rows.length), values);
+    await db.query(insertSql(db.dialect, source.dataset, table, rows.length), insertParams(db.dialect, table, rows.map((i) => s.rows.at(i)!)));
   };
 
   const loadJobs = async (jobs: Job<Batch>[], tries: number) => {
@@ -391,7 +387,7 @@ async function deleteRows(db: Db, table: Table, rows: string[][]) {
   const j = table.columns.indexOf(key);
   for (let i = 0; i < rows.length; i += 500) {
     const part = rows.slice(i, i + 500);
-    const marks = part.map((_, n) => (db.dialect === "postgres" ? `$${n + 1}` : "?")).join(", ");
+    const marks = part.map((_, n) => placeholder(db.dialect, n + 1)).join(", ");
     await db.query(`DELETE FROM ${quote(db.dialect, table.name)} WHERE ${quote(db.dialect, key.name)} IN (${marks})`, part.map((r) => toDbValue(db.dialect, key, r[j])));
   }
 }
@@ -429,9 +425,10 @@ async function readKeys(db: Db, table: Table, keys: Table["columns"]): Promise<S
   const paged = keys.length === 1;
   let after: unknown;
   for (;;) {
-    const where = after === undefined ? "" : ` WHERE ${names} > ${d === "postgres" ? "$1" : "?"}`;
+    const where = after === undefined ? "" : ` WHERE ${names} > ${placeholder(d, 1)}`;
+    const select = `SELECT ${names} FROM ${quote(d, table.name)}`;
     const page = await db.query<Record<string, unknown>>(
-      `SELECT ${names} FROM ${quote(d, table.name)}${paged ? `${where} ORDER BY ${names} LIMIT ${KEY_PAGE}` : ""}`,
+      paged ? limited(d, `${select}${where} ORDER BY ${names}`, KEY_PAGE) : select,
       after === undefined ? [] : [after],
     );
     for (const r of page) found.add(compactKey(keys.map((k) => normalize(k, r[k.name])).join("\u0001")));
@@ -447,7 +444,7 @@ async function sampleMismatches(db: Db, table: Table, rows: Rows, loaded: number
   const j = table.columns.indexOf(key);
   const step = Math.max(1, Math.floor(loaded.length / SAMPLE_ROWS));
   const sample = loaded.filter((_, n) => n % step === 0).slice(0, SAMPLE_ROWS);
-  const marks = sample.map((_, n) => (d === "postgres" ? `$${n + 1}` : "?")).join(", ");
+  const marks = sample.map((_, n) => placeholder(d, n + 1)).join(", ");
   const found = await db.query<Record<string, unknown>>(
     `SELECT * FROM ${quote(d, table.name)} WHERE ${quote(d, key.name)} IN (${marks})`,
     sample.map((i) => toDbValue(d, key, rows.at(i)![j])),
