@@ -1,6 +1,9 @@
+import * as z from "zod";
+import { isLocalModel } from "../settings.js";
 import type { Intake } from "./intake.js";
 import type { AskLlm } from "./llm.js";
 import type { Log } from "./log.js";
+import { repairDataset } from "./repair.js";
 import { applyRequiredColumns } from "./required.js";
 import { datasetSchema, findSchemaProblems, normalizeDataset, type Dataset } from "./schema.js";
 import { TEMPLATE_HELP } from "./template.js";
@@ -20,8 +23,38 @@ const SYSTEM = `You are a data architect. Turn the request into a relational sch
 - unique works only on integers, uuids and strings without allowedValues.
 - Rows: the requested count is for the main table unless given per table; choose sensible counts for others. Default 100.`;
 
-/** Creates the dataset schema, or updates `current` when making a new version. */
-export async function research(ask: AskLlm, log: Log, intake: Intake, userWords: string, current?: Dataset, design = ""): Promise<Dataset> {
+/** A change names only what it touches. Writing the whole schema again takes a local model minutes. */
+const changeSchema = z.object({
+  tables: z.array(datasetSchema.shape.tables.element).describe("Only new and changed tables, each with all its columns"),
+  removed: z.array(z.string()).describe('Dropped or renamed parts, by their old name: "table" or "table.column"'),
+});
+
+const lower = (names: string[]) => new Set(names.map((n) => n.toLowerCase()));
+
+/** The current schema with a change applied. Tables the change leaves out stay as they are. */
+export function applyChange(current: Dataset, change: z.infer<typeof changeSchema>, removedNames: string[]): Dataset {
+  const removed = lower(removedNames);
+  const changed = new Map(change.tables.map((t) => [t.name.toLowerCase(), t]));
+  const kept = current.tables.flatMap((t) => {
+    const next = changed.get(t.name.toLowerCase());
+    changed.delete(t.name.toLowerCase());
+    if (next) return [next];
+    if (removed.has(t.name.toLowerCase())) return [];
+    // Links to a dropped table go with it.
+    const columns = t.columns.filter((c) => !removed.has(`${t.name}.${c.name}`.toLowerCase()) && !(c.references && removed.has(c.references.toLowerCase()) && !c.primaryKey));
+    return [columns.length === t.columns.length ? t : { ...t, columns }];
+  });
+  return { tables: [...kept, ...changed.values()] };
+}
+
+/** Without the null, false and empty fields, which say nothing. */
+const shortJson = (value: unknown) => JSON.stringify(value, (_key, v) => (v === null || v === false || v === "" ? undefined : v));
+
+/**
+ * Creates the dataset schema, or updates `current` when making a new version. `trustChange`: no intake listed what
+ * the user wants gone, so the change itself says it; the user then reviews the result.
+ */
+export async function research(ask: AskLlm, log: Log, intake: Intake, userWords: string, current?: Dataset, design = "", trustChange = false): Promise<Dataset> {
   const listed = intake.tables.filter((t) => t.columns.length > 0);
   const request = [
     intake.request,
@@ -30,16 +63,30 @@ export async function research(ask: AskLlm, log: Log, intake: Intake, userWords:
     listed.length > 0 && `Required columns:\n${listed.map((t) => `${t.name}: ${t.columns.map((c) => c.name).join(", ")}`).join("\n")}`,
   ].filter(Boolean).join("\n\n");
   const base = current
-    ? `Current schema:\n${JSON.stringify(current)}\n\nReturn the full schema with this change applied, keeping everything else:\n${request}`
+    ? `Current schema (null and false fields left out):\n${shortJson(current)}\n\nApply this change. Return only the tables that are new or change, each complete; the others stay as they are. A renamed table is a new one plus its old name in removed; tables that reference it change too:\n${request}`
     : `Request:\n${request}`;
 
+  const system = isLocalModel() ? `${SYSTEM}\n- Leave descriptions out, except for free text whose name does not say what it holds.` : SYSTEM;
   let feedback = "";
   let reason = "";
   for (let attempt = 1; attempt <= ATTEMPTS; attempt++) {
     try {
-      const dataset = normalizeDataset(await ask(datasetSchema, SYSTEM, base + feedback));
+      let wanted = intake;
+      let designed: Dataset;
+      if (current) {
+        const change = await ask(changeSchema, system, base + feedback);
+        if (trustChange) wanted = { ...intake, removed: [...intake.removed, ...change.removed] };
+        designed = applyChange(current, change, wanted.removed);
+      } else designed = await ask(datasetSchema, system, base + feedback);
+      let dataset = normalizeDataset(designed);
       const started = Date.now();
-      const problems = [...applyRequiredColumns(dataset, intake, current), ...findSchemaProblems(dataset)];
+      const check = () => [...applyRequiredColumns(dataset, wanted, current), ...findSchemaProblems(dataset)];
+      let problems = check();
+      if (problems.length && (attempt > 1 || isLocalModel())) {
+        log("research", "Schema repaired", { tool: "repair_schema", params: { attempt }, problems });
+        dataset = repairDataset(dataset);
+        problems = check();
+      }
       log("research", problems.length ? "Schema sent back for fixes" : "Schema valid", {
         tool: "check_schema",
         params: { attempt, tables: dataset.tables.map((t) => t.name) },
@@ -48,7 +95,7 @@ export async function research(ask: AskLlm, log: Log, intake: Intake, userWords:
       });
       if (problems.length === 0) return dataset;
       reason = problems.slice(0, 3).join(" ");
-      feedback = `\n\nYour previous schema:\n${JSON.stringify(dataset)}\n\nFix these problems:\n${problems.join("\n")}`;
+      feedback = `\n\nYour previous schema:\n${shortJson(dataset)}\n\nFix these problems:\n${problems.join("\n")}`;
     } catch (error) {
       reason = error instanceof Error ? error.message.slice(0, 300) : String(error); // such as a model server that is down
       feedback = `\n\nYour previous reply was invalid: ${String(error).slice(0, 1000)}`;

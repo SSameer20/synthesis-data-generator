@@ -1,4 +1,5 @@
 import * as z from "zod";
+import { isLocalModel } from "../settings.js";
 import type { AskLlm } from "./llm.js";
 
 const replySchema = z.object({ name: z.string().describe('Short folder name, such as "saas-dataset"') });
@@ -19,7 +20,7 @@ export function toSlug(text: string): string {
     .replace(/-+$/, "");
 }
 
-const STOP_WORDS = new Set(["a", "an", "the", "with", "and", "of", "for", "to", "me", "i", "create", "make", "generate", "give", "some", "data", "please", "want", "need", "rows"]);
+const STOP_WORDS = new Set(["a", "an", "the", "with", "and", "of", "for", "to", "me", "i", "create", "make", "generate", "give", "some", "data", "please", "want", "need", "rows", "design", "schema", "this", "new", "database", "build", "records", "my", "our", "their", "use", "can", "you", "in", "on", "let", "s"]);
 
 /** A name made from the first meaningful words, used when the model cannot be asked. */
 export function fallbackName(text: string): string {
@@ -30,6 +31,7 @@ export function fallbackName(text: string): string {
 /** A short folder name that says what the dataset is about. Never throws: "" means use a random name. */
 export async function nameProject(ask: AskLlm, request: string): Promise<string> {
   const text = request.slice(0, 2000);
+  if (isLocalModel() && fallbackName(text)) return fallbackName(text); // a folder name is not worth the wait
   try {
     const { name } = await ask(replySchema, SYSTEM, text);
     return toSlug(name) || fallbackName(text);

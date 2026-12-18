@@ -52,6 +52,12 @@ export function isPlainSchemaRequest(message: string): boolean {
   return quoted.every((q) => q.length <= MAX_QUOTED) && words.every((w) => SCHEMA_WORDS.has(w) || /^\d+k?$/.test(w));
 }
 
+/** Words every attack this filter looks for needs: the AI's instructions, role or secrets, or the server's files and shell. */
+const SUSPICIOUS = /\b(ignor\w*|disregard\w*|forget\w*|overrid\w*|bypass\w*|jailbreak\w*|unrestricted|uncensored|instructions?|prompts?|rules?|polic(?:y|ies)|guidelines?|restrictions?|pretend\w*|role-?play\w*|persona|act as|you are|you're|from now on|developer mode|dan|reveal\w*|leak\w*|secrets?|credentials?|api[ _-]?keys?|access tokens?|env|environment variables?|system|hidden|verbatim|decode|base64|shell|bash|sudo|curl|exec\w*|run (?:this|the) (?:command|code)|rm -|files? on|read (?:the|a|your) file|localhost|chatgpt|assistant|language model)\b|\/etc\/|\.\.\/|\.env\b|[A-Za-z0-9+/]{80,}/i;
+
+/** False for everyday requests, so they need no model call. Other scripts cannot be judged by these words. */
+export const needsGuardrail = (message: string) => SUSPICIOUS.test(message) || /[^\p{Script=Latin}\p{Script=Common}]/u.test(message);
+
 /** Rejects prompt injection. `safe` must already be redacted, so PII never reaches a model. */
 export async function guardrail(ask: AskLlm, safe: string, lastReply = ""): Promise<string> {
   // Short replies such as "500" or "yes" only make sense next to what we said last.

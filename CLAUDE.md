@@ -7,7 +7,7 @@ Two independent npm packages (no root package/workspace). Goals: `ARCHITECTURE.m
 
 Run both in dev: `./dev.sh`. Or inside each package: `npm install`, `npm run dev`, `npm run build`, `npm start`.
 
-Server scripts load `server/.env` via Node `--env-file-if-exists` (no dotenv); needs `OPENAI_API_KEY` unless a key or a local model (Ollama or another OpenAI-compatible server) is saved in Settings (`server/api.config.json`, git-ignored); optional `OPENAI_MODEL`, `GEMINI_API_KEY`, `GEMINI_MODEL`, `LOCAL_LLM_URL`, `LOCAL_LLM_MODEL`, `MAX_ROWS` (default 5,000,000 per run). Restart after editing `.env`.
+Server scripts load `server/.env` via Node `--env-file-if-exists` (no dotenv); needs `OPENAI_API_KEY` unless a key or a local model (Ollama or another OpenAI-compatible server) is saved in Settings (`server/api.config.json`, git-ignored); optional `OPENAI_MODEL`, `GEMINI_API_KEY`, `GEMINI_MODEL`, `LOCAL_LLM_URL`, `LOCAL_LLM_MODEL`, `LOCAL_LLM_CONTEXT` (Ollama context size; set it to what other apps on the same Ollama use, or the model is reloaded on every switch), `MAX_ROWS` (default 5,000,000 per run). Restart after editing `.env`.
 
 Read CSVs through `server/src/pipeline/csv.ts` (indexed, streamed), never whole: files can have millions of rows.
 

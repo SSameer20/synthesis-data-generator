@@ -1,0 +1,1 @@
+- when user say to create schema first show a er diagram and tehn only move forward based on user approval for ok or edit needed. and taking to much time for basic tasks with local llm

@@ -60,8 +60,10 @@ export function needsThinking(request: string): boolean {
 
 /** `format`: a JSON schema the reply must follow. */
 export function createOllamaModel({ model, apiKey, baseUrl }: LlmConfig, think: boolean, format?: Record<string, unknown>): ChatOllama {
+  // Ollama loads the model again whenever the context size changes, so apps that share it should use the same one.
+  const numCtx = Number(process.env.LOCAL_LLM_CONTEXT) || undefined;
   return new ChatOllama({
-    model, think, format, baseUrl: rootUrl(baseUrl!), temperature: 0.2, maxRetries: 0,
+    numCtx, model, think, format, baseUrl: rootUrl(baseUrl!), temperature: 0.2, maxRetries: 0, keepAlive: "30m", // loading the model again takes seconds
     ...(apiKey && { headers: { authorization: `Bearer ${apiKey}` } }),
   });
 }

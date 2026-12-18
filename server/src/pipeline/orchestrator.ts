@@ -8,9 +8,9 @@ import { PRODUCTS } from "../etl/database.js";
 import { getTarget } from "../etl/targets.js";
 import { cleanMermaid, drawWithModel, readErTables, schemaDiagram, tableBlocks } from "./diagram.js";
 import { BATCH_COLUMNS, generateBatch, type Batch, type RunCache } from "./generator.js";
-import { guardrail, isPlainSchemaRequest, redactPii, RejectedError } from "./guardrail.js";
+import { guardrail, isPlainSchemaRequest, needsGuardrail, redactPii, RejectedError } from "./guardrail.js";
 import { CHANGE_QUESTION, isSameDesign, readAnswer, readRowCount, SAMPLE_ROWS, sampleOf, scaleRows, stageQuestion, totalRows, withRowsOf, type Guide, type GuideStage } from "./guide.js";
-import { asksForNewSchema, intake, isPlainDiagramRequest, questionText, type Intake, type Question } from "./intake.js";
+import { asksForNewSchema, intake, isPlainDiagramRequest, isPlainEdit, plainIntake, questionText, type Intake, type Question } from "./intake.js";
 import { askModel, type AskLlm } from "./llm.js";
 import { createLog, withLog, type Log, type LogEntry } from "./log.js";
 import { mergeTable, partName, removeParts } from "./merger.js";
@@ -116,8 +116,8 @@ interface Context {
   guide?: "start" | "review";
   /** An approved schema: generated as it is, without asking the model for a design. */
   approved?: Dataset;
-  /** Write the rows to the hidden sample folder instead of a new version. */
-  sample?: boolean;
+  /** Write the rows to the hidden sample folder instead of a new version. Holds the planned schema. */
+  sample?: Dataset;
   onStep: (step: Step) => void;
   /** Called once the message passed the guardrail. */
   onAccepted: (prompt: string) => void;
@@ -125,7 +125,7 @@ interface Context {
 
 /** guardrail -> intake -> (question: stop) or research -> plan -> generators in parallel, one per batch -> merger */
 function buildGraph({ project, ask, log, conversation, current, otherProjects, guide, approved, sample, onStep, onAccepted }: Context) {
-  const cache: RunCache = { pools: new Map(), used: new Map(), rows: new Map() };
+  const cache: RunCache = { pools: new Map(), used: new Map(), rows: new Map(), ...(sample && { plannedRows: new Map(sample.tables.map((t) => [t.name, t.rows])) }) };
 
   return new StateGraph(State)
     .addNode("guardrail", async (state) => {
@@ -141,12 +141,18 @@ function buildGraph({ project, ask, log, conversation, current, otherProjects, g
       });
       const design = keepSchemaOnly(safe);
       if (design !== safe) log("guardrail", "Schema taken from the script", { tool: "read_schema", params: { tables: readSqlTables(design).tables.map((t) => t.name) } });
-      const prompt = isPlainDiagramRequest(design) || isPlainSchemaRequest(design) ? design : await guardrail(withLog(ask, log, "guardrail"), design, lastReply);
+      const prompt = isPlainDiagramRequest(design) || isPlainSchemaRequest(design) || !needsGuardrail(design) ? design : await guardrail(withLog(ask, log, "guardrail"), design, lastReply);
       onAccepted(prompt);
       return { prompt };
     })
     .addNode("understand", async ({ prompt }) => {
       onStep("intake");
+      // A new schema, or a plain change to the one under review: nothing to find out, so no model call.
+      if (guide === "start" || (guide === "review" && isPlainEdit(prompt))) {
+        const result = plainIntake([...conversation.openRequests, prompt].join("\n"));
+        log("intake", "Request is plain", { tool: "read_request", params: { tables: result.tables.map((t) => t.name) } });
+        return { intake: result };
+      }
       const result = await intake(withLog(ask, log, "intake"), conversation, [...conversation.openRequests, prompt], current, project, otherProjects, guide);
       log("intake", result.questions.length ? "Clarification needed" : result.reply ? "Answered without data" : "Request rewritten", { ...result });
       return { intake: result };
@@ -154,7 +160,7 @@ function buildGraph({ project, ask, log, conversation, current, otherProjects, g
     .addNode("research", async ({ prompt, intake }) => {
       onStep("research");
       const userWords = [...conversation.openRequests, prompt].join("\n");
-      const dataset = await research(withLog(ask, log, "research"), log, intake, userWords, current, readSqlTables(userWords).tables.length ? "" : conversation.design);
+      const dataset = await research(withLog(ask, log, "research"), log, intake, userWords, current, readSqlTables(userWords).tables.length ? "" : conversation.design, guide === "review" && isPlainEdit(prompt));
       const total = dataset.tables.reduce((sum, t) => sum + t.rows, 0);
       if (total > MAX_TOTAL_ROWS) throw new RejectedError(`Request needs ${total.toLocaleString("en")} rows; the limit is ${MAX_TOTAL_ROWS.toLocaleString("en")}.`);
       return { dataset };
@@ -297,12 +303,14 @@ export async function runPipeline(
     await compactionDone(project);
     conversation = await readConversation(project);
     const save = (changes: Partial<Conversation>) => saveConversation(project, (conversation = { ...conversation!, ...changes }));
-    // Started from a card, or by asking for a schema before the project has any tables.
-    const starts = guided || (!conversation.guide && !conversation.design && asksForNewSchema(prompt) && !(await readLatestSchema(project)));
+    // Started from a card, or by asking for a schema.
+    const latest = await readLatestSchema(project);
+    const asked = conversation.openRequests.filter((r) => !r.startsWith("(")); // "create a schema", then "for a clinic"
+    const starts = guided || (!conversation.guide?.draft && (asksForNewSchema(prompt, !!latest) || (!latest && asked.length > 0 && asksForNewSchema([...asked, prompt].join(" ")))));
     if (starts) await save({ guide: { stage: "schema", draft: null } });
     const guide = conversation.guide;
     const draft = guide?.draft ?? undefined;
-    const current = draft ?? (await readLatestSchema(project));
+    const current = draft ?? (guide ? undefined : latest); // a new schema does not change the old one
     // Chats from before `design` existed have the attached SQL in their messages.
     if (!current && !conversation.design) conversation.design = readSqlTables(conversation.messages.map((m) => m.text).join("\n")).sql;
     const run = (options: Pick<Context, "guide" | "approved" | "sample"> = {}) =>
@@ -322,7 +330,7 @@ export async function runPipeline(
     const showSample = async (dataset: Dataset): Promise<GuideStep> => {
       await save({ guide: { stage: "schema", draft: dataset } }); // so "try again" works after a failure
       try {
-        const sample = await run({ approved: sampleOf(dataset), sample: true });
+        const sample = await run({ approved: sampleOf(dataset), sample: dataset });
         const errors = [...sample.results.flatMap((r) => r.error ?? []), ...sample.merged.flatMap((m) => m.errors)];
         if (errors.length) throw new Error(`The sample rows could not be created. ${errors[0]}`);
         const records = await Promise.all(
@@ -387,12 +395,14 @@ export async function runPipeline(
       const updated: Conversation = { ...conversation!, ...changes, messages: [...conversation!.messages, ...messages], timeline: [...conversation!.timeline, entry] };
       return save(updated).then(() => updated);
     };
-    const compactMemory = (updated: Conversation) =>
+    const compactMemory = (updated: Conversation) => {
+      if (updated.guide) return; // it would keep a local model busy while the user waits for the next step
       compactLater(
         project, withLog(ask, log, "memory"), updated,
         (summary) => log("memory", "Conversation compacted", { summary }),
         (error) => log("memory", "Compaction failed", { error: errorText(error) }),
       );
+    };
     /** An answer to another question during a guided chat is followed by the open question again. */
     const answerWith = (answer: Answer): Answer | Promise<GuideStep> => {
       const { reply: intro, ...shown } = answer;

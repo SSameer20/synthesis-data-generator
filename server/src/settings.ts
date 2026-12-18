@@ -56,6 +56,9 @@ export function getLlmConfig(): LlmConfig {
   return { provider, model: MODELS[provider], apiKey: keys[provider] ?? serverKey(provider) };
 }
 
+/** A model on the user's own machine writes a few words a second: every call and every word it is spared counts. */
+export const isLocalModel = () => getLlmConfig().provider === "local";
+
 /** Settings for the browser. Never includes a full key. */
 export function getPublicSettings() {
   const { provider, keys, local = LOCAL_DEFAULTS } = readConfig();

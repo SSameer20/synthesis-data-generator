@@ -1,5 +1,6 @@
 import { createHash, randomInt, randomUUID } from "node:crypto";
 import * as z from "zod";
+import { isLocalModel } from "../settings.js";
 import type { AskLlm } from "./llm.js";
 import { writePart } from "./merger.js";
 import { checkCell, getRange, getTable, isFreeText, isTextContext, type Column, type Dataset, type Table } from "./schema.js";
@@ -9,7 +10,7 @@ import { renderTemplate } from "./template.js";
 /** Wider tables are split, so one LLM reply never has to hold hundreds of columns. */
 export const BATCH_COLUMNS = 50;
 /** Free-text rows the LLM writes per table. Larger tables reuse them. */
-const TEXT_POOL_ROWS = Number(process.env.TEXT_POOL_ROWS) || 50;
+const textPoolRows = () => Number(process.env.TEXT_POOL_ROWS) || (isLocalModel() ? 15 : 50);
 /** Tables this small (plans, categories) are written by the LLM: cheap, and their values must fit together. */
 const SMALL_TABLE_ROWS = 20;
 const POOL_ATTEMPTS = 3;
@@ -45,6 +46,8 @@ export interface RunCache {
   pools: Map<string, Promise<Row[]>>;
   /** Values already used by unique free-text columns. */
   used: Map<string, Set<string>>;
+  /** With sample rows: how many rows each table will really have. */
+  plannedRows?: Map<string, number>;
   /** Only for tables whose columns are split. */
   rows: Map<string, SharedRow>;
 }
@@ -62,7 +65,7 @@ export async function generateBatch(ask: AskLlm, batch: Batch, cache: RunCache):
   const poolKey = `${table.name}/${batch.columnStart}`;
   let pool = cache.pools.get(poolKey);
   if (!pool) {
-    pool = createTextPool(ask, table, columns);
+    pool = createTextPool(ask, table, columns, cache.plannedRows?.get(table.name));
     cache.pools.set(poolKey, pool);
   }
   const texts = await pool;
@@ -105,13 +108,13 @@ function sharedRow(cache: RunCache, table: Table, columns: Column[], index: numb
 }
 
 /** One LLM call for the free text in `ownColumns`, plus related categories and numbers so they fit together. */
-async function createTextPool(ask: AskLlm, table: Table, ownColumns: Column[]): Promise<Row[]> {
+async function createTextPool(ask: AskLlm, table: Table, ownColumns: Column[], plannedRows = table.rows): Promise<Row[]> {
   const columns = ownColumns.filter((c) => isFreeText(c) || isTextContext(c));
-  if (columns.length === 0 || (table.rows > SMALL_TABLE_ROWS && !columns.some(isFreeText))) return [];
+  if (columns.length === 0 || (plannedRows > SMALL_TABLE_ROWS && !columns.some(isFreeText))) return [];
   const schema = z.object({
     rows: z.array(z.object(Object.fromEntries(columns.map((c) => [c.name, z.string()])))),
   });
-  const count = Math.min(TEXT_POOL_ROWS, table.rows);
+  const count = Math.min(textPoolRows(), table.rows);
   const lines = columns.map((c) => {
     const { min, max } = getRange(c);
     const rule = c.allowedValues ? ` (${c.allowedValues.join("|")})` : c.type === "string" ? "" : ` (${c.type} ${min} to ${max})`;

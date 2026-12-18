@@ -105,18 +105,41 @@ const PLAIN_WORDS = new Set("a an and can could create current data database db 
 /** A diagram request made only of everyday words. It cannot carry an attack, and small models sometimes block it. */
 export const isPlainDiagramRequest = (message: string) => asksForDiagram(message) !== null && (message.toLowerCase().replace(/'/g, "").match(/[^\s,.?!/-]+/g) ?? []).every((word) => PLAIN_WORDS.has(word));
 
-const NEW_SCHEMA = /\b(create|generate|design|make|build|propose|draft|need|want|give)\b[^.\n]{0,60}\bschemas?\b/i;
+const SCHEMA = "(?:schemas?|data ?models?|(?:database|db|table) (?:design|structure)s?)";
+const NEW_SCHEMA = new RegExp(`\\b(create|generate|design|make|build|propose|draft|need|want|give)\\b[^.\\n]{0,60}\\b${SCHEMA}\\b`, "i");
+/** With tables already there, "I want to see the users schema" means those. */
+const MAKES_SCHEMA = new RegExp(`\\b(create|generate|design|make|build|propose|draft)\\b[^.\\n]{0,60}\\b${SCHEMA}\\b`, "i");
+/** "records for this schema", "don't create a schema": the schema is there already, or not wanted. */
+const OTHER_SCHEMA = new RegExp(`\\b(?:for|on|from|of|with|using|in|into|to|per|follow|following)\\s+(?:this|the|my|our|that|attached|above|given|existing|current|same)\\s+(?:\\w+\\s+)?${SCHEMA}\\b|\\b(?:don'?t|do not|no|without)\\b[^.\\n]{0,30}\\b${SCHEMA}\\b`, "i");
 
 /**
- * "Create a schema for a hospital": a new design, which the user reviews before any rows are made. Not when rows
- * are asked for too, when tables or files come with it, or when it does not say what the schema is about.
+ * "Create a schema for a hospital": a new design, which the user reviews as a diagram before any rows are made,
+ * also when rows are asked for in the same message. Without a subject it counts only when tables or a file come with it.
  */
-export function asksForNewSchema(message: string): boolean {
-  const typed = message.split(/\n\n(?:Attached file|Tagged|Capacity check) /)[0];
-  if (typed !== message || !NEW_SCHEMA.test(typed) || /\b(rows?|records?|quer(?:y|ies)|don'?t|no|not)\b/i.test(typed) || asksForSql(typed) || readSqlTables(typed).tables.length) return false;
+export function asksForNewSchema(message: string, hasTables = false): boolean {
+  const [whole] = message.split(/\n\n(?:Tagged|Capacity check) /);
+  if (whole !== message) return false;
+  const [head] = message.split(/\n\nAttached file /);
+  const { tables, rest: typed } = readSqlTables(head);
+  if (!(hasTables ? MAKES_SCHEMA : NEW_SCHEMA).test(typed) || OTHER_SCHEMA.test(typed) || asksForSql(typed) || (hasTables && asksForDiagram(typed))) return false;
+  if (tables.length || head !== message) return MAKES_SCHEMA.test(typed);
   return (typed.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).some((word) => word.length > 2 && !PLAIN_WORDS.has(word) && !NEW_SCHEMA_WORDS.has(word));
 }
 const NEW_SCHEMA_WORDS = new Set("new sample build propose draft good nice simple sql server postgres postgresql mysql some any kind same again hello please first then".split(" "));
+
+const EDIT = /^\W*(?:(?:please|also|and|then|now|no|yes|ok|okay|but|can you|could you|i want you to|i want to|i need to|let'?s|just)[\s,]+)*(?:add|remove|drop|delete|rename|change|make|set|update|replace|include|move|split|merge|increase|decrease|reduce|use|put)\b/i;
+
+/** "Add a phone column": a change to the draft under review, plain enough to need no model to classify it. */
+export const isPlainEdit = (message: string) => EDIT.test(message) && !asksForSql(message) && !asksForDiagram(message) && !/\bquer(?:y|ies)\b/i.test(message);
+
+/** The intake of a message whose intent is known, made without a model call. Research reads the user's own words. */
+export function plainIntake(message: string): Intake {
+  const { tables, rest } = readSqlTables(message);
+  return {
+    intent: "create", request: rest.trim(), questions: [], reply: null, showDiagram: false, diagramKind: null, mermaid: null, removed: [], query: null,
+    tables: tables.map((t, i) => ({ name: toName(t.name, `table_${i + 1}`), columns: t.columns.map((c, j) => ({ name: toName(c.name, `column_${j + 1}`), optional: !!c.nullable })) })),
+  };
+}
 
 /** Turns any user-written name into a valid table or column name, keeping its case. */
 export function toName(text: string, fallback: string): string {
