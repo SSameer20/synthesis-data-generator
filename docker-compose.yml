@@ -1,0 +1,44 @@
+# `docker compose up -d` starts only the database.
+# `docker compose --profile app up -d --build` also starts the server and client.
+services:
+  db:
+    build:
+      context: docker/db
+    platform: linux/amd64
+    container_name: synth-mssql
+    environment:
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:-Demo_Pass123!}
+    ports:
+      - "1433:1433"
+    volumes:
+      - mssql-data:/var/opt/mssql
+    restart: unless-stopped
+
+  server:
+    profiles: [app]
+    build:
+      context: server
+    env_file:
+      - path: server/.env
+        required: false
+    ports:
+      - "4000:4000"
+    volumes:
+      - server-state:/state
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+  client:
+    profiles: [app]
+    build:
+      context: client
+      args:
+        API_URL: http://server:4000
+    ports:
+      - "3000:3000"
+    depends_on:
+      - server
+
+volumes:
+  mssql-data:
+  server-state:

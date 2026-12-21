@@ -1,0 +1,6 @@
+# Keys, saved connections and data never reach the image.
+*
+!package.json
+!package-lock.json
+!tsconfig.json
+!src
