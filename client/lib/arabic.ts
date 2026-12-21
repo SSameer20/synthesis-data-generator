@@ -214,6 +214,12 @@ export const ARABIC = {
   "{version} (latest)": "{version} (الأحدث)",
   "Download {version} as zip": "تنزيل {version} كملف zip",
   "One .csv per table, with schema.json, in a zip": "ملف ‎.csv لكل جدول مع schema.json في ملف zip",
+  "One tab-separated file per table, in a zip": "ملف مفصول بعلامات الجدولة لكل جدول في ملف zip",
+  "One JSON array per table, with numbers, booleans and JSON columns typed": "مصفوفة JSON لكل جدول، مع أنواع الأرقام والقيم المنطقية وأعمدة JSON",
+  "One object per line, for streaming tools and data lakes": "كائن واحد في كل سطر، لأدوات البث وبحيرات البيانات",
+  "One XML document per table, one <row> per record": "مستند XML لكل جدول، وعنصر <row> لكل سجل",
+  "CREATE TABLE and INSERT statements, ready to run": "عبارات CREATE TABLE وINSERT جاهزة للتشغيل",
+  "SQL dialect": "صيغة SQL",
 
   // Insights
   "Insights could not be loaded.": "تعذّر تحميل الإحصاءات.",

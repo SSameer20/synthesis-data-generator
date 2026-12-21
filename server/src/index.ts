@@ -1,3 +1,5 @@
+import { convertTable, FORMATS, isFormat, schemaSql, SQL_DIALECTS } from "./formats.js";
+import type { Dialect } from "./etl/database.js";
 import { existsSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { Readable } from "node:stream";
@@ -195,12 +197,13 @@ app.get("/api/projects/:name", async (req, res) => {
   res.json(await getProjectDetail(req.params.name));
 });
 
-// All tables of a version as one zip. Only CSV for now.
+// All tables of a version as one zip, in CSV, TSV, JSON, JSON Lines, XML or SQL inserts (?dialect=postgres|mysql|sqlserver).
 app.get("/api/projects/:name/download", async (req, res) => {
   const project = req.params.name;
   const format = req.query.format ?? "csv";
-  if (format !== "csv") {
-    res.status(400).json({ error: "Only csv is supported." });
+  const dialect = (req.query.dialect ?? "postgres") as Dialect;
+  if (!isFormat(format) || !SQL_DIALECTS.includes(dialect)) {
+    res.status(400).json({ error: `Use a format of ${FORMATS.join(", ")}, and for sql a dialect of ${SQL_DIALECTS.join(", ")}.` });
     return;
   }
   if (!(await projectExists(project))) {
@@ -221,14 +224,21 @@ app.get("/api/projects/:name/download", async (req, res) => {
     const info = await stat(file).catch(() => null);
     if (!info) continue;
     bytes += info.size;
-    entries.push({ name: `${folder}/${table.name}.csv`, file });
+    if (format === "csv") entries.push({ name: `${folder}/${table.name}.csv`, file });
+    else entries.push({ name: `${folder}/${table.name}.${format === "sql" ? `${dialect}.sql` : format}`, stream: () => convertTable(file, dataset, table, format, dialect) });
   }
-  if (bytes > MAX_ZIP_BYTES) {
+  if (format === "sql") {
+    const { tables, keys } = schemaSql(dataset, dialect);
+    entries.unshift({ name: `${folder}/00_create_tables.${dialect}.sql`, data: Buffer.from(tables) });
+    if (keys) entries.push({ name: `${folder}/99_foreign_keys.${dialect}.sql`, data: Buffer.from(keys) });
+  }
+  // JSON and XML repeat column names on every row, so they grow to several times the CSV.
+  if (bytes * (format === "json" || format === "jsonl" || format === "xml" ? 3 : 1) > MAX_ZIP_BYTES) {
     res.status(400).json({ error: "This version is too large for one zip. Download its tables one by one." });
     return;
   }
   entries.push({ name: `${folder}/schema.json`, data: Buffer.from(JSON.stringify(dataset, null, 2)) });
-  res.set({ "content-type": "application/zip", "content-disposition": `attachment; filename="${folder.replace(/[^\w.-]+/g, "-")}.zip"` });
+  res.set({ "content-type": "application/zip", "content-disposition": `attachment; filename="${`${folder}-${format}`.replace(/[^\w.-]+/g, "-")}.zip"` });
   // Streamed, so the size of the dataset does not matter for memory. A cancelled download is not an error.
   await pipeline(Readable.from(zipStream(entries)), res).catch((error) => {
     if (error.code !== "ERR_STREAM_PREMATURE_CLOSE") throw error;

@@ -101,6 +101,13 @@ export interface Question {
 
 export type Status = "running" | "needs_input" | "replied" | "done" | "partial" | "rejected" | "failed";
 
+export interface GenerationJob {
+  index: number;
+  rows: number;
+  status: "queued" | "generating" | "generated" | "failed";
+  failed?: number;
+}
+
 export interface AssistantMessage {
   id: string;
   role: "assistant";
@@ -119,6 +126,8 @@ export interface AssistantMessage {
   /** In a guided chat, with needs_input: what the user is asked to confirm. */
   guide?: "schema" | "sample" | "rows";
   result?: RunResult;
+  /** Runs larger than one job: each job's rows and status. */
+  jobs?: GenerationJob[];
   /** Mermaid code. */
   diagram?: string;
   /** Rows read from the generated files, for "show me N records". */
@@ -193,7 +202,8 @@ export const rawFileUrl = (path: string) => `/api/files/raw?${query({ path })}`;
 export const fileDownloadUrl = (path: string) => `/api/files/raw?${query({ path, download: "1" })}`;
 
 /** All tables of a version in one zip. */
-export const downloadUrl = (project: string, version: string, format = "csv") => `/api/projects/${encodeURIComponent(project)}/download?${query({ version, format })}`;
+export const downloadUrl = (project: string, version: string, format = "csv", dialect = "postgres") =>
+  `/api/projects/${encodeURIComponent(project)}/download?${query({ version, format, ...(format === "sql" && { dialect }) })}`;
 
 /** The PDF report of an export. */
 export const reportUrl = (id: string) => `/api/exports/${encodeURIComponent(id)}/report`;

@@ -43,6 +43,8 @@ export function columnType(d: Dialect, dataset: Dataset, column: Column): string
       case "date": return "DATE";
       case "datetime": return "DATETIME2(0)"; // UTC
       case "uuid": return "UNIQUEIDENTIFIER";
+      case "json": return "NVARCHAR(MAX)"; // SQL Server stores JSON as text and reads it with OPENJSON / JSON_VALUE
+      case "xml": return "XML";
     }
   }
   switch (target.type) {
@@ -60,6 +62,10 @@ export function columnType(d: Dialect, dataset: Dataset, column: Column): string
       return d === "postgres" ? "TIMESTAMPTZ" : "DATETIME";
     case "uuid":
       return d === "postgres" ? "UUID" : "CHAR(36)";
+    case "json":
+      return d === "postgres" ? "JSONB" : "JSON";
+    case "xml":
+      return d === "postgres" ? "XML" : "LONGTEXT";
   }
 }
 
@@ -177,7 +183,27 @@ export function normalize(column: Column, value: unknown): string {
     }
     case "uuid":
       return text.toLowerCase();
+    case "json":
+      return canonicalJson(value);
+    case "xml":
+      // SQL Server's XML type drops the declaration and spaces between tags, and writes <a></a> as <a/>.
+      return text.replace(/^<\?xml[^>]*\?>/, "").replace(/>\s+</g, "><").replace(/<([\w.:-]+)([^<>]*)><\/\1>/g, "<$1$2/>").trim();
     default:
       return text;
   }
+}
+
+/** JSON with sorted keys and no spaces, as JSONB and MySQL JSON reorder keys. */
+function canonicalJson(value: unknown): string {
+  let parsed = value;
+  if (typeof value === "string") {
+    try {
+      parsed = JSON.parse(value);
+    } catch {
+      return value;
+    }
+  }
+  const sort = (v: unknown): unknown =>
+    Array.isArray(v) ? v.map(sort) : v && typeof v === "object" ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sort((v as Record<string, unknown>)[k])])) : v;
+  return JSON.stringify(sort(parsed));
 }

@@ -11,7 +11,7 @@ process.env.TARGETS_CONFIG = path.join(dir, ".targets.json");
 const { FileRows, getCsvIndex, parseCsv, readChunks, readCsvPage, readRows, readRowsAt, sampleRows } = await import("../src/pipeline/csv.js");
 const { readLogPage } = await import("../src/pipeline/log-pages.js");
 const { detectDomain, getInsights } = await import("../src/insights.js");
-const { planBatches } = await import("../src/pipeline/orchestrator.js");
+const { planBatches, planJobs } = await import("../src/pipeline/orchestrator.js");
 after(() => rm(dir, { recursive: true }));
 
 const col = (name: string, type: Column["type"], extra: Partial<Column> = {}): Column => ({
@@ -82,6 +82,17 @@ test("large tables use fewer, larger batches that cover every row once", () => {
     }
     assert.equal(next, rows);
   }
+});
+
+test("10 million rows are split into jobs of 2 million that keep column splits together", () => {
+  const wide = Array.from({ length: 60 }, (_, i) => col(`c${i}`, "integer", { primaryKey: i === 0 }));
+  const batches = planBatches({ tables: [{ name: "t", description: "", rows: 10_000_000, columns: wide }] }, "p", "v1");
+  const jobs = planJobs(batches);
+  assert.equal(jobs.length, 5);
+  const rows = (job: typeof batches) => job.reduce((sum, b) => sum + (b.columnStart === 0 ? b.count : 0), 0);
+  assert.deepEqual(jobs.map(rows), [2_000_000, 2_000_000, 2_000_000, 2_000_000, 2_000_000]);
+  for (const job of jobs) for (const b of job) assert.ok(job.some((o) => o.start === b.start && o.columnStart !== b.columnStart));
+  assert.equal(planJobs(planBatches({ tables: [{ name: "t", description: "", rows: 5000, columns: wide }] }, "p", "v1")).length, 1);
 });
 
 test("insights: domain, figures and breakdowns from the files", async () => {

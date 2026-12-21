@@ -59,6 +59,8 @@ const CHECKS: Record<Column["type"], RegExp> = {
   date: /^\d{4}-\d\d-\d\d$/,
   datetime: /^\d{4}-\d\d-\d\d[T ]\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:?\d\d)?$/i,
   uuid: /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
+  json: /^\s*[[{][\s\S]*[\]}]\s*$/,
+  xml: /^\s*<[\s\S]*>\s*$/,
 };
 
 export interface SourceCheck {

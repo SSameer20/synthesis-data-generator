@@ -159,9 +159,9 @@ test("guided chat: schema, change, sample, row count, data", async () => {
   const rows = await send("ok", none, conversation);
   assert.equal(rows.reply.guide, "rows");
   assert.equal(rows.reply.questions![0].options[0], "As planned (510 rows in total)");
-  const big = await send("90 million", none, conversation);
+  const big = await send("200 million", none, conversation);
   assert.deepEqual([big.reply.status, big.reply.guide], ["needs_input", "rows"]);
-  assert.match(big.reply.text, /limit is 5,000,000/);
+  assert.match(big.reply.text, /limit is 100,000,000/);
 
   const done = await send("about 2k rows", none, conversation);
   assert.equal(done.reply.status, "done");

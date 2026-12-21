@@ -52,6 +52,8 @@ export async function mergeTable(table: Table, batches: Batch[], failed: Set<str
     if (written === 0) await writeFile(temporary, toCsvLine(header));
     await appendFile(temporary, lines);
     written += count;
+    // Large runs would otherwise hold every row twice on disk until the end.
+    await Promise.all(slices.map((b) => rm(partFile(b), { force: true })));
   }
   // Moved when complete, so nobody sees a half-written table.
   if (written > 0) await rename(temporary, path.join(versionDir(project, version), `${table.name}.csv`));

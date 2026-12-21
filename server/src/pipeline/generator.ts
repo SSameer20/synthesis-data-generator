@@ -117,7 +117,10 @@ async function createTextPool(ask: AskLlm, table: Table, ownColumns: Column[], p
   const count = Math.min(textPoolRows(), table.rows);
   const lines = columns.map((c) => {
     const { min, max } = getRange(c);
-    const rule = c.allowedValues ? ` (${c.allowedValues.join("|")})` : c.type === "string" ? "" : ` (${c.type} ${min} to ${max})`;
+    const rule = c.allowedValues ? ` (${c.allowedValues.join("|")})`
+      : c.type === "json" ? " (a compact JSON object, one line)"
+      : c.type === "xml" ? " (one small well-formed XML element, one line)"
+      : c.type === "string" ? "" : ` (${c.type} ${min} to ${max})`;
     return `${c.name}: ${c.description}${rule}${c.nullable ? " (nullable)" : ""}`;
   });
   const others = table.columns.filter((c) => !ownColumns.includes(c)).map((c) => c.name);

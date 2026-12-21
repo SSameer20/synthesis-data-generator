@@ -1,4 +1,4 @@
-import { Annotation, END, Send, START, StateGraph } from "@langchain/langgraph";
+import { Annotation, END, START, StateGraph } from "@langchain/langgraph";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { parseCsv } from "./csv.js";
@@ -25,7 +25,11 @@ const BATCH_ROWS = 1000;
 /** Large tables use larger batches: a part per 1000 rows would mean thousands of graph steps, files and log lines. */
 const MAX_BATCH_ROWS = 20_000;
 const BATCHES_PER_TABLE = 50;
-const MAX_TOTAL_ROWS = Number(process.env.MAX_ROWS) || 5_000_000;
+/** A safety ceiling, not a working limit: larger runs are split into jobs below. */
+const MAX_TOTAL_ROWS = Number(process.env.MAX_ROWS) || 100_000_000;
+/** Rows per generation job. Jobs run one after another with a short pause, so a 10 million row run is 5 jobs. */
+const JOB_ROWS = Number(process.env.JOB_ROWS) || 2_000_000;
+const JOB_PAUSE_MS = Number(process.env.JOB_PAUSE_MS ?? 2000);
 const PARALLEL_GENERATORS = 10;
 /** Characters kept of a finished request. Attached files are long, and their columns are in schema.json by then. */
 const MAX_REMEMBERED = 3000;
@@ -58,9 +62,21 @@ export interface RunInput {
   guided?: boolean;
 }
 
+/** One part of a large run. Shown in the chat while the run works. */
+export interface GenerationJob {
+  /** 1-based position. */
+  index: number;
+  rows: number;
+  status: "queued" | "generating" | "generated" | "failed";
+  /** Batches of the job that failed. */
+  failed?: number;
+}
+
 interface RunEvents {
   onStep?: (step: Step) => void;
   onLog?: (entry: LogEntry) => void;
+  /** Called whenever a job changes status. Only for runs of more than one job. */
+  onJobs?: (jobs: GenerationJob[]) => void;
 }
 
 const State = Annotation.Root({
@@ -81,6 +97,35 @@ const describeTables = (tables: { name: string; columns: (DrawnTable["columns"][
     .join("\n");
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+/** Groups batches into jobs of about JOB_ROWS rows. Batches of the same rows (column splits) stay together. */
+export function planJobs(batches: Batch[], jobRows = JOB_ROWS): Batch[][] {
+  const jobs: Batch[][] = [];
+  let current: Batch[] = [];
+  let rows = 0;
+  let lastKey = "";
+  for (const batch of batches) {
+    const key = `${batch.table}/${batch.start}`;
+    if (key !== lastKey && rows >= jobRows) {
+      jobs.push(current);
+      current = [];
+      rows = 0;
+    }
+    if (key !== lastKey) rows += batch.count;
+    lastKey = key;
+    current.push(batch);
+  }
+  if (current.length) jobs.push(current);
+  return jobs;
+}
+
+/** Runs `each` on every item, at most `limit` at a time. */
+async function inParallel<T>(items: T[], limit: number, each: (item: T) => Promise<void>): Promise<void> {
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (next < items.length) await each(items[next++]);
+  }));
+}
 
 /** Splits each table by rows and, when wide, by columns. Ranges never overlap. */
 export function planBatches(dataset: Dataset, project: string, version: string): Batch[] {
@@ -119,12 +164,13 @@ interface Context {
   /** Write the rows to the hidden sample folder instead of a new version. Holds the planned schema. */
   sample?: Dataset;
   onStep: (step: Step) => void;
+  onJobs: (jobs: GenerationJob[]) => void;
   /** Called once the message passed the guardrail. */
   onAccepted: (prompt: string) => void;
 }
 
-/** guardrail -> intake -> (question: stop) or research -> plan -> generators in parallel, one per batch -> merger */
-function buildGraph({ project, ask, log, conversation, current, otherProjects, guide, approved, sample, onStep, onAccepted }: Context) {
+/** guardrail -> intake -> (question: stop) or research -> plan -> generate (jobs of up to JOB_ROWS rows, one after another; batches of a job in parallel) -> merger */
+function buildGraph({ project, ask, log, conversation, current, otherProjects, guide, approved, sample, onStep, onJobs, onAccepted }: Context) {
   const cache: RunCache = { pools: new Map(), used: new Map(), rows: new Map(), ...(sample && { plannedRows: new Map(sample.tables.map((t) => [t.name, t.rows])) }) };
 
   return new StateGraph(State)
@@ -179,29 +225,53 @@ function buildGraph({ project, ask, log, conversation, current, otherProjects, g
       });
       return { version, batches };
     })
-    .addNode("generator", async (input) => {
-      const batch = input as unknown as Batch; // Send passes a Batch instead of the graph state
-      const result: BatchResult = { batch };
-      const started = Date.now();
-      const details = () => ({
-        tool: "write_rows",
-        params: {
-          file: `${batch.version}/${batch.table}.csv`,
-          firstRow: batch.start + 1,
-          rows: batch.count,
-          columns: `${batch.columnStart + 1}-${batch.columnStart + batch.columns.length}`,
-        },
-        durationMs: Date.now() - started,
-      });
-      try {
-        await generateBatch(withLog(ask, log, "generator"), batch, cache);
-        log("generator", "Rows written", details());
-      } catch (error) {
-        // Record the failure so the other batches can still finish.
-        result.error = errorText(error);
-        log("generator", "Batch failed", { ...details(), error: result.error });
+    .addNode("generate", async ({ batches }) => {
+      const generateOne = async (batch: Batch): Promise<BatchResult> => {
+        const result: BatchResult = { batch };
+        const started = Date.now();
+        const details = () => ({
+          tool: "write_rows",
+          params: {
+            file: `${batch.version}/${batch.table}.csv`,
+            firstRow: batch.start + 1,
+            rows: batch.count,
+            columns: `${batch.columnStart + 1}-${batch.columnStart + batch.columns.length}`,
+          },
+          durationMs: Date.now() - started,
+        });
+        try {
+          await generateBatch(withLog(ask, log, "generator"), batch, cache);
+          log("generator", "Rows written", details());
+        } catch (error) {
+          // Record the failure so the other batches can still finish.
+          result.error = errorText(error);
+          log("generator", "Batch failed", { ...details(), error: result.error });
+        }
+        return result;
+      };
+      const groups = planJobs(batches);
+      const jobs: GenerationJob[] = groups.map((group, i) => ({
+        index: i + 1,
+        rows: group.reduce((sum, b) => sum + (b.columnStart === 0 ? b.count : 0), 0),
+        status: "queued",
+      }));
+      const report = () => groups.length > 1 && onJobs(jobs.map((j) => ({ ...j })));
+      if (groups.length > 1) log("planner", "Run split into jobs", { tool: "plan_jobs", params: { jobs: groups.length, rowsPerJob: JOB_ROWS } });
+      report();
+      const results: BatchResult[] = [];
+      for (const [i, group] of groups.entries()) {
+        if (i > 0 && JOB_PAUSE_MS > 0) await new Promise((resolve) => setTimeout(resolve, JOB_PAUSE_MS));
+        jobs[i].status = "generating";
+        report();
+        const done: BatchResult[] = [];
+        await inParallel(group, PARALLEL_GENERATORS, async (batch) => void done.push(await generateOne(batch)));
+        const failed = done.filter((r) => r.error).length;
+        jobs[i] = { ...jobs[i], status: failed === done.length ? "failed" : "generated", ...(failed && { failed }) };
+        if (groups.length > 1) log("planner", failed ? `Job ${i + 1} finished with failures` : `Job ${i + 1} generated`, { tool: "run_job", params: { job: i + 1, of: groups.length, rows: jobs[i].rows, failedBatches: failed } });
+        report();
+        results.push(...done);
       }
-      return { results: [result] };
+      return { results };
     })
     .addNode("merger", async ({ dataset, version, batches, results }) => {
       const failed = new Set(results.flatMap((r) => (r.error ? [partName(r.batch)] : [])));
@@ -230,8 +300,8 @@ function buildGraph({ project, ask, log, conversation, current, otherProjects, g
     .addEdge("guardrail", "understand")
     .addConditionalEdges("understand", ({ intake }) => (intake.reply || intake.questions.length ? END : "research"), ["research", END])
     .addConditionalEdges("research", () => (guide ? END : "plan"), ["plan", END])
-    .addConditionalEdges("plan", ({ batches }) => batches.map((b) => new Send("generator", b)), ["generator"])
-    .addEdge("generator", "merger")
+    .addEdge("plan", "generate")
+    .addEdge("generate", "merger")
     .addEdge("merger", END)
     .compile();
 }
@@ -291,7 +361,7 @@ const nameTables = (dataset: Dataset) => dataset.tables.map((t) => `\`${t.name}\
 export async function runPipeline(
   { project, prompt, files = [], runId = "", version, otherProjects, guided = false }: RunInput,
   ask: AskLlm = askModel,
-  { onStep = () => {}, onLog }: RunEvents = {},
+  { onStep = () => {}, onLog, onJobs = () => {} }: RunEvents = {},
 ): Promise<{ question: string; questions: Question[] } | GuideStep | Answer | { result: RunResult; diagram?: string }> {
   const log = createLog(project, runId, onLog);
   log("orchestrator", "Run started", { project });
@@ -315,10 +385,10 @@ export async function runPipeline(
     if (!current && !conversation.design) conversation.design = readSqlTables(conversation.messages.map((m) => m.text).join("\n")).sql;
     const run = (options: Pick<Context, "guide" | "approved" | "sample"> = {}) =>
       buildGraph({
-        project, ask, log, conversation: conversation!, onStep,
+        project, ask, log, conversation: conversation!, onStep, onJobs,
         current, otherProjects, ...options,
         onAccepted: (safePrompt) => (accepted = safePrompt),
-      }).invoke({ prompt, ...(options.approved && { dataset: options.approved }) }, { maxConcurrency: PARALLEL_GENERATORS });
+      }).invoke({ prompt, ...(options.approved && { dataset: options.approved }) });
 
     /** Saves where the guided chat is and asks the question of that step. */
     const askStep = async (next: Guide & { draft: Dataset }, shown: Omit<GuideStep, "question" | "questions" | "guide"> = {}): Promise<GuideStep> => {

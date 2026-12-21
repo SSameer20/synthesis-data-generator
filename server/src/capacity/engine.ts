@@ -47,6 +47,8 @@ function typicalValue(table: Table, i: number): string {
     case "date": return "2026-01-15";
     case "datetime": return "2026-01-15T10:20:30Z";
     case "uuid": return "8f0e6f8e-1111-4c1e-9c1e-000000000001";
+    case "json": return `{"key":"${"x".repeat(60)}"}`;
+    case "xml": return `<item><name>${"x".repeat(50)}</name></item>`;
     default: {
       // Templates give the shape; free text is about a sentence.
       const length = c.template ? Math.max(8, c.template.replace(/\{[^}]+\}/g, "xxxxxxxx").length) : c.references || c.primaryKey ? 12 : 40;

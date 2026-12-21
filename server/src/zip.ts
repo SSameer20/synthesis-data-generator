@@ -2,7 +2,7 @@ import { createReadStream } from "node:fs";
 import { Readable } from "node:stream";
 import { crc32, createDeflateRaw } from "node:zlib";
 
-export type ZipEntry = { name: string; date?: Date } & ({ data: Buffer } | { file: string });
+export type ZipEntry = { name: string; date?: Date } & ({ data: Buffer } | { file: string } | { stream: () => AsyncIterable<string | Buffer> });
 
 /** Sizes are 32-bit in this format. */
 export const MAX_ZIP_BYTES = 4_000_000_000;
@@ -39,7 +39,9 @@ export async function* zipStream(entries: ZipEntry[]): AsyncGenerator<Buffer> {
     let crc = 0;
     let size = 0;
     let packed = 0;
-    const source: Readable = "file" in entry ? createReadStream(entry.file, { highWaterMark: 1 << 18 }) : Readable.from([entry.data]);
+    const source: Readable = "file" in entry ? createReadStream(entry.file, { highWaterMark: 1 << 18 })
+      : "stream" in entry ? Readable.from((async function* () { for await (const piece of entry.stream()) yield Buffer.from(piece); })())
+      : Readable.from([entry.data]);
     const deflate = createDeflateRaw();
     source.on("data", (chunk: Buffer) => {
       crc = crc32(chunk, crc);

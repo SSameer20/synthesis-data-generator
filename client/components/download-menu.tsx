@@ -5,13 +5,26 @@ import { downloadUrl } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
 import { Icon } from "./icons";
 
-const FORMATS = [{ id: "csv", label: "CSV", detail: "One .csv per table, with schema.json, in a zip" }] as const;
+const FORMATS = [
+  { id: "csv", label: "CSV", detail: "One .csv per table, with schema.json, in a zip" },
+  { id: "tsv", label: "TSV", detail: "One tab-separated file per table, in a zip" },
+  { id: "json", label: "JSON", detail: "One JSON array per table, with numbers, booleans and JSON columns typed" },
+  { id: "jsonl", label: "JSON Lines", detail: "One object per line, for streaming tools and data lakes" },
+  { id: "xml", label: "XML", detail: "One XML document per table, one <row> per record" },
+  { id: "sql", label: "SQL", detail: "CREATE TABLE and INSERT statements, ready to run" },
+] as const;
+const DIALECTS = [
+  { id: "postgres", label: "PostgreSQL" },
+  { id: "mysql", label: "MySQL" },
+  { id: "sqlserver", label: "SQL Server" },
+] as const;
 
 /** Download button with a format choice. All tables of a version as one zip. */
 export function DownloadMenu({ project, versions, initial }: { project: string; versions: string[]; initial?: string }) {
   const { tr } = useI18n();
   const [open, setOpen] = useState(false);
   const [format, setFormat] = useState<(typeof FORMATS)[number]["id"]>("csv");
+  const [dialect, setDialect] = useState<(typeof DIALECTS)[number]["id"]>("postgres");
   const [version, setVersion] = useState(initial ?? versions[0] ?? "");
   const root = useRef<HTMLDivElement>(null);
 
@@ -44,6 +57,14 @@ export function DownloadMenu({ project, versions, initial }: { project: string; 
               <span><strong>{f.label}</strong><span className="muted">{tr(f.detail)}</span></span>
             </label>
           ))}
+          {format === "sql" && (
+            <>
+              <label className="panel-title" htmlFor="download-dialect">{tr("SQL dialect")}</label>
+              <select id="download-dialect" value={dialect} onChange={(e) => setDialect(e.target.value as typeof dialect)}>
+                {DIALECTS.map((d) => <option key={d.id} value={d.id}>{d.label}</option>)}
+              </select>
+            </>
+          )}
           {versions.length > 1 && !initial && (
             <>
               <label className="panel-title" htmlFor="download-version">{tr("Version")}</label>
@@ -52,7 +73,7 @@ export function DownloadMenu({ project, versions, initial }: { project: string; 
               </select>
             </>
           )}
-          <a className="button primary with-icon download-go" href={downloadUrl(project, version, format)} download onClick={() => setOpen(false)}>
+          <a className="button primary with-icon download-go" href={downloadUrl(project, version, format, dialect)} download onClick={() => setOpen(false)}>
             <Icon name="download" />{tr("Download {version} as zip", { version })}
           </a>
         </div>

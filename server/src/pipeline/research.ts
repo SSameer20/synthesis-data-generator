@@ -21,6 +21,7 @@ const SYSTEM = `You are a data architect. Turn the request into a relational sch
 - People, contact, address, company and code strings: template, plus pattern if the format is strict. Placeholders: ${TEMPLATE_HELP}. Placeholders repeat within a row, so name and email match. Unique templates need {seq}, e.g. {first_name:lower}.{last_name:lower}{seq}@example.com.
 - template null = free text written by an LLM. Always use null for names of things (products, courses, titles) and prose (reviews); never build those from placeholders. Skip prose that is not central to its table, but a review or comment table needs its text.
 - unique works only on integers, uuids and strings without allowedValues.
+- Use type json or xml when the user asks for JSON or XML data, or for a column that holds a document (settings, metadata, payload, event body). Leave its constraints null; the LLM writes it.
 - Rows: the requested count is for the main table unless given per table; choose sensible counts for others. Default 100.`;
 
 /** A change names only what it touches. Writing the whole schema again takes a local model minutes. */

@@ -8,7 +8,7 @@ const name = z.string().regex(/^[A-Za-z][A-Za-z0-9_]{0,62}$/);
 // Nullable, not optional: the model must decide on each constraint instead of skipping it.
 const columnSchema = z.object({
   name,
-  type: z.enum(["string", "integer", "decimal", "boolean", "date", "datetime", "uuid"]),
+  type: z.enum(["string", "integer", "decimal", "boolean", "date", "datetime", "uuid", "json", "xml"]).describe("json and xml: a small document stored as text, such as settings, a payload or a message"),
   description: z.string(),
   primaryKey: z.boolean(),
   nullable: z.boolean(),
@@ -38,11 +38,13 @@ export type Table = z.infer<typeof tableSchema>;
 export type Dataset = z.infer<typeof datasetSchema>;
 
 const isKey = (c: Column) => c.primaryKey || !!c.references || c.type === "uuid";
+/** Documents stored as text: JSON and XML columns. */
+export const isDocument = (c: Pick<Column, "type">) => c.type === "json" || c.type === "xml";
 const isRanged = (c: Column) => ["integer", "decimal", "date", "datetime"].includes(c.type);
 
 /** Free text that only the LLM can write. Everything else is filled by code. */
 export function isFreeText(c: Column): boolean {
-  return c.type === "string" && !isKey(c) && !c.allowedValues && !c.template;
+  return (c.type === "string" && !isKey(c) && !c.allowedValues && !c.template) || (isDocument(c) && !isKey(c));
 }
 
 /** Columns that must make sense next to the free text, such as a rating next to its review. */
@@ -80,11 +82,12 @@ export function normalizeDataset(dataset: Dataset): Dataset {
   };
   const normalizeColumn = (c: Column): Column => {
     const key = isKey(c);
-    const allowedValues = key || c.type === "boolean" || !c.allowedValues?.length ? null : c.allowedValues;
+    const allowedValues = key || c.type === "boolean" || isDocument(c) || !c.allowedValues?.length ? null : c.allowedValues;
     const text = c.type === "string" && !key && !allowedValues;
     const ranged = isRanged(c) && !key && !allowedValues;
     return {
       ...c,
+      unique: c.unique && !isDocument(c),
       nullable: c.nullable && !c.primaryKey,
       references: c.references || null,
       allowedValues,
@@ -190,6 +193,8 @@ export function checkCell(c: Column, value: string): string | null {
   if (value === "") return c.nullable ? null : "must not be empty";
   const format = FORMATS[c.type];
   if (format && !format.test(value)) return `is not a valid ${c.type}`;
+  if (c.type === "json" && !isJsonDocument(value)) return "is not a JSON object or array";
+  if (c.type === "xml" && !isXmlElement(value)) return "is not one well-formed XML element";
   if (c.allowedValues && !c.allowedValues.includes(value)) return "is not an allowed value";
   if (!c.allowedValues && (c.type === "integer" || c.type === "decimal")) {
     const { min, max } = getRange(c);
@@ -197,4 +202,28 @@ export function checkCell(c: Column, value: string): string | null {
   }
   if (c.pattern && !matchesPattern(c.pattern, value)) return `does not match ${c.pattern}`;
   return null;
+}
+
+function isJsonDocument(value: string): boolean {
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return typeof parsed === "object" && parsed !== null;
+  } catch {
+    return false;
+  }
+}
+
+/** One root element whose tags open and close in order. Enough to catch cut-off or plain-text values. */
+export function isXmlElement(value: string): boolean {
+  const text = value.trim().replace(/^<\?xml[^>]*\?>\s*/, "");
+  if (!text.startsWith("<")) return false;
+  const open: string[] = [];
+  let roots = 0;
+  for (const [tag, closing, name, selfClosing] of text.replace(/<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>/g, "").matchAll(/<(\/?)([A-Za-z_][\w.:-]*)[^<>]*?(\/?)>/g)) {
+    if (tag && !open.length && !closing) roots++;
+    if (closing) {
+      if (open.pop() !== name) return false;
+    } else if (!selfClosing) open.push(name);
+  }
+  return roots === 1 && open.length === 0 && text.endsWith(">");
 }

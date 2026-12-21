@@ -7,7 +7,7 @@ import { askModel, type AskLlm } from "./pipeline/llm.js";
 import { questionText, type Question } from "./pipeline/intake.js";
 import { detectLanguage, normalizeArabic, pickedInEnglish, translateToArabic, translateToEnglish, type Language } from "./pipeline/language.js";
 import { nameProject } from "./pipeline/naming.js";
-import { runPipeline, type RunResult, type Step } from "./pipeline/orchestrator.js";
+import { runPipeline, type GenerationJob, type RunResult, type Step } from "./pipeline/orchestrator.js";
 import { answerCapacity, asksCapacity } from "./capacity/agent.js";
 import { describeExport, getExport } from "./etl/exports.js";
 import type { GuideStage } from "./pipeline/guide.js";
@@ -72,6 +72,8 @@ export interface AssistantMessage {
   /** With needs_input in a guided chat: what the user is asked to confirm. */
   guide?: GuideStage;
   result?: RunResult;
+  /** Runs larger than one job: each job's rows and status. */
+  jobs?: GenerationJob[];
   /** Mermaid code. */
   diagram?: string;
   /** With a query: rows read from the generated files, shown as tables. */
@@ -274,6 +276,10 @@ async function run(conversation: Conversation, reply: AssistantMessage, prompt: 
   try {
     const result = await runPipeline({ project: reply.project, prompt, files, runId: reply.id, version, otherProjects, guided }, ask, {
       onStep: (step) => (reply.step = step),
+      onJobs: (jobs) => {
+        reply.jobs = jobs;
+        save();
+      },
       onLog: (entry) => {
         addActivity(reply.activity, entry);
         save();

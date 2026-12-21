@@ -15,6 +15,7 @@ import { chatNames, InlineCode, isDistinct, KeyNames } from "./inline-code";
 import { QuestionPicker } from "./question-picker";
 
 const POLL_MS = 1000;
+const JOB_BADGE = { queued: "", generating: "blue", generated: "green", failed: "red" } as const;
 
 /** Replies whose data the user does not want in a database. Asked once per result, also after a reload. */
 const DECLINED_KEY = "declined-inserts";
@@ -123,6 +124,7 @@ export function Chat({ id }: { id: string }) {
           <div ref={end} />
         </div>
       </div>
+      <div className="chat-bottom">
       {questions.length > 0 && (
         <QuestionPicker key={last!.id} language={page} questions={questions} disabled={running} onAnswer={(text) => send({ text, attachments: [] })} onDecide={canDecide ? decide : undefined} />
       )}
@@ -142,6 +144,7 @@ export function Chat({ id }: { id: string }) {
           }}
         />
       )}
+      </div>
     </section>
     </KeyNames>
   );
@@ -182,6 +185,17 @@ function Reply({ message, onDecide }: { message: AssistantMessage; onDecide?: ()
         <div aria-live="polite" lang={language} dir={t.dir}>
           {status === "running" && <p className="working"><span className="spinner" />{t.steps[message.step]}</p>}
           {message.text && <ReplyText text={message.text} failed={failed} />}
+          {message.jobs && message.jobs.length > 1 && (
+            <ol className="jobs-status">
+              {message.jobs.map((j) => (
+                <li key={j.index}>
+                  <span className={`badge ${JOB_BADGE[j.status]}`}>{t.jobStatus[j.status]}</span>
+                  <bdi>{t.job(j.index, j.rows)}</bdi>
+                  {j.status === "generating" && <span className="spinner" />}
+                </li>
+              ))}
+            </ol>
+          )}
           {result && <p>{status === "partial" ? <>{t.partial} <bdi dir="ltr"><InlineCode text={result.errors[0]} /></bdi></> : <InlineCode text={t.created(`${project} ${result.version}`)} />}</p>}
         </div>
         {result && (

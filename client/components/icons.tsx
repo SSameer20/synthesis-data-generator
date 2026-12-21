@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowRight, ArrowUpRight, Check, ChevronRight, Copy, Database, Download, Ellipsis, FileChartColumn, FileText, Folder, HeartPulse, Landmark, Layers, ListChecks, MessageSquare, PanelLeft, Pencil, Plus, Settings, ShoppingCart, Table, Trash2, Upload, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, ArrowUpRight, Check, ChevronRight, Copy, Database, Download, Ellipsis, FileChartColumn, FileText, Folder, HeartPulse, Landmark, Layers, ListChecks, MessageCircleQuestion, MessageSquare, PanelLeft, Pencil, Plus, Settings, ShoppingCart, Table, Trash2, Upload, X } from "lucide-react";
 
 const ICONS = {
   plus: Plus,
@@ -27,6 +27,7 @@ const ICONS = {
   layers: Layers,
   trash: Trash2,
   more: Ellipsis,
+  question: MessageCircleQuestion,
 };
 
 export type IconName = keyof typeof ICONS;
