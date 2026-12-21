@@ -112,10 +112,10 @@ export const ARABIC = {
   "Accounts and transactions": "الحسابات والمعاملات",
   "Orders, stock and returns": "الطلبات والمخزون والمرتجعات",
   "Subscriptions and usage": "الاشتراكات والاستخدام",
-  "Clinic with 300 patients, 20 doctors with specialties, and 1,000 appointments with a status and a visit reason": "عيادة فيها 300 مريض و20 طبيبًا مع تخصصاتهم و1,000 موعد مع الحالة وسبب الزيارة",
-  "Retail bank with 500 customers, their accounts with type and balance, and 5,000 transactions with amount, type and status": "بنك أفراد فيه 500 عميل، وحساباتهم مع النوع والرصيد، و5,000 معاملة مع المبلغ والنوع والحالة",
-  "Online shop with 1,000 customers, 100 products, orders, order items and product reviews": "متجر إلكتروني فيه 1,000 عميل و100 منتج، وطلبات، وعناصر الطلبات، وتقييمات المنتجات",
-  "SaaS app with 500 users, 4 plans, their subscriptions with status, and payments": "تطبيق SaaS فيه 500 مستخدم، و4 خطط، واشتراكاتهم مع الحالة، والمدفوعات",
+  "Clinic with patients, doctors with specialties, and appointments with a status and a visit reason": "عيادة فيها مرضى وأطباء مع تخصصاتهم ومواعيد مع الحالة وسبب الزيارة",
+  "Retail bank with customers, their accounts with type and balance, and transactions with amount, type and status": "بنك أفراد فيه عملاء، وحساباتهم مع النوع والرصيد، ومعاملات مع المبلغ والنوع والحالة",
+  "Online shop with customers, products, orders, order items and product reviews": "متجر إلكتروني فيه عملاء ومنتجات، وطلبات، وعناصر الطلبات، وتقييمات المنتجات",
+  "SaaS app with users, plans, their subscriptions with status, and payments": "تطبيق SaaS فيه مستخدمون، وخطط، واشتراكاتهم مع الحالة، والمدفوعات",
 
   // Message box
   Message: "الرسالة",

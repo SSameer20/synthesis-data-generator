@@ -92,12 +92,18 @@ export function NewChat() {
           </button>
         </div>
       </div>
+      <div className="chat-bottom">
       {asked && (
         <QuestionPicker
           key={`${setup!.domain}/${setup!.step}`}
           language={language}
           questions={[{ question: asked.question, options: asked.answers.map(([answer]) => answer) }]}
-          onAnswer={async (answer) => asked.answers.find(([a]) => a === answer)![1]()}
+          // An answer of the user's own describes what they want, for the picked domain.
+          onAnswer={async (answer) => {
+            const picked = asked.answers.find(([a]) => a === answer);
+            if (picked) return picked[1]();
+            await start({ text: `${tr(DOMAINS[setup!.domain].name)}: ${answer}`, attachments: [] });
+          }}
           onHide={() => setSetup(null)}
         />
       )}
@@ -108,6 +114,7 @@ export function NewChat() {
         placeholder={tr(setup?.step === "attach" ? "Paste your schema, or attach a file" : "Describe your dataset")}
         onSend={start}
       />
+      </div>
     </section>
   );
 }

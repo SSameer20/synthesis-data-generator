@@ -892,16 +892,33 @@ textarea {
   vertical-align: middle;
 }
 /* The questions float over the end of the chat, as a popup tied to the message box. */
-.chat-bottom {
+/* The questions are a popup in the middle of the chat, over a light veil. */
+.chat {
   position: relative;
 }
 .questions.popup {
   position: absolute;
-  inset-inline: 0;
-  bottom: calc(100% + 4px);
-  z-index: 5;
-  max-height: min(60vh, 520px);
+  top: 50%;
+  left: 50%;
+  translate: -50% -50%;
+  z-index: 6;
+  width: min(560px, 100% - 32px);
+  margin: 0;
+  max-height: min(70vh, 560px);
   overflow: auto;
+}
+.chat:has(.questions.popup)::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  background: color-mix(in srgb, var(--casper-950) 18%, transparent);
+  animation: fade 0.18s ease-out;
+}
+@keyframes fade {
+  from {
+    opacity: 0;
+  }
 }
 .questions header > span {
   display: inline-flex;

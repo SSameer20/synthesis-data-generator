@@ -23,28 +23,28 @@ export const DOMAINS: Record<Exclude<Domain, "general">, DomainInfo> = {
     icon: "health",
     title: "Patient visits and claims",
     image: healthcare,
-    prompt: "Clinic with 300 patients, 20 doctors with specialties, and 1,000 appointments with a status and a visit reason",
+    prompt: "Clinic with patients, doctors with specialties, and appointments with a status and a visit reason",
   },
   finance: {
     name: "Finance",
     icon: "bank",
     title: "Accounts and transactions",
     image: finance,
-    prompt: "Retail bank with 500 customers, their accounts with type and balance, and 5,000 transactions with amount, type and status",
+    prompt: "Retail bank with customers, their accounts with type and balance, and transactions with amount, type and status",
   },
   ecommerce: {
     name: "E-commerce",
     icon: "cart",
     title: "Orders, stock and returns",
     image: ecommerce,
-    prompt: "Online shop with 1,000 customers, 100 products, orders, order items and product reviews",
+    prompt: "Online shop with customers, products, orders, order items and product reviews",
   },
   saas: {
     name: "SaaS",
     icon: "layers",
     title: "Subscriptions and usage",
     image: saas,
-    prompt: "SaaS app with 500 users, 4 plans, their subscriptions with status, and payments",
+    prompt: "SaaS app with users, plans, their subscriptions with status, and payments",
   },
 };
 
