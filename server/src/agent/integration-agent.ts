@@ -1,6 +1,7 @@
 import { MultiServerMCPClient } from "@langchain/mcp-adapters";
 import { createAgent } from "langchain";
 import { activeIntegrationNames, getMcpServers } from "../integrations.js";
+import { withAppFiles } from "./app-files.js";
 import { createChatModel } from "./model.js";
 
 /** Names of the connected integrations, for the intake prompt. */
@@ -8,6 +9,7 @@ export const usableIntegrations = activeIntegrationNames;
 
 const SYSTEM = () => `You act in the user's connected tools on their behalf, through the tools of their MCP servers. Today is ${new Date().toISOString().slice(0, 10)}.
 - To write, draft or prepare an email, create a draft. Send only when the user clearly says to send it now.
+- For an email about a tagged export (ETL) job, attach its PDF report by passing the job name in exportReports, unless the user says not to.
 - Write complete emails: a subject, a greeting, a clear body and a sign-off. Never invent an email address: if none is given, ask for it.
 - After acting, say in one or two sentences what you did, then show the key details (for an email: subject and body; for a Jira issue: its key and summary).
 - If a tool fails, say what went wrong in plain words. If it says the token is invalid or expired, tell the user to sign in again in Settings, Integrations.`;
@@ -19,7 +21,7 @@ export async function runIntegrationAgent(request: string, earlier: { role: "use
   // A server that cannot be reached is skipped, so the others still work.
   const client = new MultiServerMCPClient({ mcpServers: servers, onConnectionError: "ignore" });
   try {
-    const tools = await client.getTools();
+    const tools = withAppFiles(await client.getTools());
     if (!tools.length) return "Could not reach the connected integrations. Try signing in again in Settings, Integrations.";
     const agent = createAgent({ model: (await createChatModel(request, undefined, true)).model, tools, systemPrompt: SYSTEM() });
     const result = await agent.invoke({
