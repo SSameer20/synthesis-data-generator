@@ -41,12 +41,15 @@ export const chatNames = (conversation: Conversation) => [
 
 const Code = ({ children }: { children: string }) => <code className="inline-code" dir="ltr">{children}</code>;
 
-/** Shows text with each `word` in backticks highlighted, and inside KeyNames the key names too. Code stays as it is. */
+/** Shows text with each `word` in backticks highlighted, **words** in bold, and inside KeyNames the key names too. Code stays as it is. */
 export function InlineCode({ text }: { text: string }) {
   const pattern = useContext(KeyPattern);
-  const names = /```|\bcreate table\b.*\(/i.test(text) ? null : pattern;
+  const code = /```|\bcreate table\b.*\(/i.test(text);
+  const names = code ? null : pattern;
+  const plain = (part: string, key: string) => (names ? part.split(names).map((piece, j) => (j % 2 ? <Code key={`${key}-${j}`}>{piece}</Code> : piece)) : part);
+  // Bold is only read outside code, where ** can be part of the code itself.
+  const rich = (part: string, key: string) =>
+    code ? part : part.split(/\*\*(?=\S)([^*\n]+?)(?<=\S)\*\*/).map((piece, j) => (j % 2 ? <strong key={`${key}-b${j}`}>{plain(piece, `${key}-b${j}`)}</strong> : plain(piece, `${key}-${j}`)));
   // A capture group puts the highlighted parts at odd positions.
-  return text.split(/(?<!`)`([^`\n]+)`(?!`)/).map((part, i) =>
-    i % 2 ? <Code key={i}>{part}</Code> : names ? part.split(names).map((piece, j) => (j % 2 ? <Code key={`${i}-${j}`}>{piece}</Code> : piece)) : part,
-  );
+  return text.split(/(?<!`)`([^`\n]+)`(?!`)/).map((part, i) => (i % 2 ? <Code key={i}>{part}</Code> : rich(part, String(i))));
 }
