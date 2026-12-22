@@ -4,6 +4,7 @@ import { useState, type ReactNode } from "react";
 import { useI18n } from "@/lib/i18n";
 import type { Text } from "@/lib/translate";
 import { DatabaseSettings } from "./database-settings";
+import { IntegrationSettings } from "./integration-settings";
 import { LanguageSetting } from "./language-setting";
 import { SettingsForm } from "./settings-form";
 
@@ -11,6 +12,7 @@ import { SettingsForm } from "./settings-form";
 const TABS: { id: string; label: Text; panel: () => ReactNode }[] = [
   { id: "model", label: "AI model", panel: () => <SettingsForm /> },
   { id: "databases", label: "Databases", panel: () => <DatabaseSettings /> },
+  { id: "integrations", label: "Integrations", panel: () => <IntegrationSettings /> },
   { id: "general", label: "General", panel: () => <LanguageSetting /> },
 ];
 
@@ -33,7 +35,7 @@ export function SettingsTabs() {
     <div className="page settings">
       <header className="settings-head">
         <h1>{tr("Settings")}</h1>
-        <p className="muted">{tr("Manage the AI model, database servers and how the dashboard looks.")}</p>
+        <p className="muted">{tr("Manage the AI model, database servers, integrations and how the dashboard looks.")}</p>
       </header>
       <div className="settings-tabs" role="tablist" aria-label={tr("Settings")}>
         {TABS.map((t, i) => (

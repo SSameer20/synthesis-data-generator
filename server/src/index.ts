@@ -22,6 +22,7 @@ import { connect } from "./etl/database.js";
 import { listDatabases, readSchemaSnapshot, snapshotToSql } from "./etl/introspect.js";
 import { ExportError, previewCapacity, latestVersion, getExport, renameExport, isExporting, listAllExports, listExports, removeExports, renameInExports, startExport } from "./etl/exports.js";
 import { addConnection, connectionName, connectionUrl, getPublicTargets, markSource, renameConnection, removeConnection, removeTarget, renameTarget, setTarget, TargetError, urlInput } from "./etl/targets.js";
+import { authorizeUrl, disconnect, finishAuthorization, IntegrationError, isIntegrationId, listIntegrations, saveToken, setEnabled } from "./integrations.js";
 import { findLocalProblem, getPublicSettings, isKeyRefused, listLocalModels, localServerInput, LocalServerError, saveSettings, settingsInput } from "./settings.js";
 
 const app = express();
@@ -173,6 +174,73 @@ app.put("/api/settings", async (req, res) => {
   saveSettings(input.data);
   res.json(getPublicSettings());
 });
+
+app.get("/api/integrations", (_req, res) => {
+  res.json(listIntegrations());
+});
+
+app.patch("/api/integrations/:id", (req, res) => {
+  const input = z.object({ enabled: z.boolean() }).safeParse(req.body);
+  if (!isIntegrationId(req.params.id) || !input.success) {
+    res.status(400).json({ error: "Unknown integration." });
+    return;
+  }
+  setEnabled(req.params.id, input.data.enabled);
+  res.json(listIntegrations());
+});
+
+// A token pasted by hand. POST, so it stays out of the URL.
+app.post("/api/integrations/:id/token", async (req, res) => {
+  const input = z.object({ token: z.string().trim().min(8).max(4096) }).safeParse(req.body);
+  if (!isIntegrationId(req.params.id) || !input.success) {
+    res.status(400).json({ error: "This does not look like a token." });
+    return;
+  }
+  await saveToken(req.params.id, input.data.token);
+  res.json(listIntegrations());
+});
+
+app.delete("/api/integrations/:id", (req, res) => {
+  if (!isIntegrationId(req.params.id)) {
+    res.status(404).json({ error: "Unknown integration." });
+    return;
+  }
+  disconnect(req.params.id);
+  res.json(listIntegrations());
+});
+
+// Opened in a popup: sends the browser on to the provider's sign-in page.
+app.get("/api/integrations/:id/auth", (req, res) => {
+  if (!isIntegrationId(req.params.id)) {
+    res.status(404).send("Unknown integration.");
+    return;
+  }
+  try {
+    res.redirect(authorizeUrl(req.params.id));
+  } catch (e) {
+    res.status(400).type("html").send(authDone(false, e instanceof IntegrationError ? e.message : "Sign-in failed."));
+  }
+});
+
+// The provider sends the popup back here; it tells the settings page and closes.
+app.get("/api/integrations/:id/callback", async (req, res) => {
+  const { code, state, error } = req.query;
+  if (!isIntegrationId(req.params.id) || typeof code !== "string" || typeof state !== "string") {
+    res.status(400).type("html").send(authDone(false, typeof error === "string" ? `Sign-in cancelled (${error}).` : "Sign-in failed."));
+    return;
+  }
+  try {
+    await finishAuthorization(req.params.id, code, state);
+    res.type("html").send(authDone(true, "Connected. You can close this window."));
+  } catch (e) {
+    res.status(400).type("html").send(authDone(false, e instanceof IntegrationError ? e.message : "Sign-in failed."));
+  }
+});
+
+function authDone(ok: boolean, message: string) {
+  const text = message.replace(/[<>&"]/g, (c) => `&#${c.charCodeAt(0)};`);
+  return `<!doctype html><meta charset="utf-8"><title>Sign-in</title><body style="font:14px system-ui;padding:32px;color:#2c333f"><p>${text}</p><script>window.opener?.postMessage({ integration: ${ok} }, location.origin);${ok ? "setTimeout(() => window.close(), 800);" : ""}</script>`;
+}
 
 // Models installed on a local server, to pick from before saving. POST, so a key stays out of the URL.
 app.post("/api/settings/local-models", async (req, res) => {

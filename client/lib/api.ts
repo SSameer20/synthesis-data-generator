@@ -453,3 +453,28 @@ export const projectPage = (name: string, version?: string) => `/project/${encod
 
 /** Page that shows a data file. */
 export const filePage = (path: string) => `/files/${path.split("/").map(encodeURIComponent).join("/")}`;
+
+export type IntegrationId = "gmail" | "jira";
+
+export interface Integration {
+  id: IntegrationId;
+  name: string;
+  description: string;
+  enabled: boolean;
+  connected: boolean;
+  account?: string;
+  connectedAt?: string;
+  /** The server has an OAuth app for it, so "Authenticate" opens the sign-in page. */
+  oauth: boolean;
+  tokenHint: string;
+}
+
+const integrationUrl = (id: IntegrationId, rest = "") => `/api/integrations/${id}${rest}`;
+const json = (method: string, body: unknown): RequestInit => ({ method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+
+export const getIntegrations = () => request<Integration[]>("/api/integrations");
+export const setIntegrationEnabled = (id: IntegrationId, enabled: boolean) => request<Integration[]>(integrationUrl(id), json("PATCH", { enabled }));
+export const saveIntegrationToken = (id: IntegrationId, token: string) => request<Integration[]>(integrationUrl(id, "/token"), json("POST", { token }));
+export const disconnectIntegration = (id: IntegrationId) => request<Integration[]>(integrationUrl(id), { method: "DELETE" });
+/** Opened in a popup; the server sends it on to the provider's sign-in page. */
+export const integrationAuthUrl = (id: IntegrationId) => integrationUrl(id, "/auth");

@@ -404,7 +404,31 @@ export const ARABIC = {
   "Start export": "بدء التصدير",
 
   // Settings: tabs
-  "Manage the AI model, database servers and how the dashboard looks.": "أدِر نموذج الذكاء الاصطناعي وخوادم قواعد البيانات وشكل لوحة التحكم.",
+  "Manage the AI model, database servers, integrations and how the dashboard looks.": "أدِر نموذج الذكاء الاصطناعي وخوادم قواعد البيانات والتكاملات وشكل لوحة التحكم.",
+
+  // Settings: integrations
+  Integrations: "التكاملات",
+  "Connect tools the assistant can use in chats. Sign-ins are stored on the server in user.json.": "اربط الأدوات التي يستخدمها المساعد في المحادثات. تُحفظ بيانات الدخول على الخادم في user.json.",
+  "Read and send email from chats.": "قراءة البريد وإرساله من المحادثات.",
+  "Look up and create Jira issues from chats.": "البحث عن مهام Jira وإنشاؤها من المحادثات.",
+  "Signed in as {account}": "تم الدخول باسم {account}",
+  "Signed in": "تم الدخول",
+  Off: "متوقف",
+  "Not connected": "غير متصل",
+  Disconnect: "قطع الاتصال",
+  "Disconnected.": "تم قطع الاتصال.",
+  "Connected.": "تم الاتصال.",
+  "Sign-in failed.": "فشل تسجيل الدخول.",
+  "Allow popups for this page to sign in.": "اسمح بالنوافذ المنبثقة لهذه الصفحة لتسجيل الدخول.",
+  "Sign in to {name} to turn it on.": "سجّل الدخول إلى {name} لتشغيله.",
+  Authenticate: "تسجيل الدخول",
+  "Sign-in is not set up on the server. Paste a token instead: {hint}.": "تسجيل الدخول غير مُعدّ على الخادم. الصق رمزًا بدلًا من ذلك: {hint}.",
+  "A Google OAuth access token": "رمز وصول Google OAuth",
+  "An Atlassian API key": "مفتاح API من Atlassian",
+  Token: "الرمز",
+  "Paste your token": "الصق الرمز",
+  "This does not look like a token.": "لا يبدو هذا رمزًا صالحًا.",
+  "Unknown integration.": "تكامل غير معروف.",
   General: "عام",
 
   // Settings: AI model

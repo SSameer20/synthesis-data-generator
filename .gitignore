@@ -9,3 +9,5 @@ data/
 
 api.config.json*
 targets.config.json*
+
+user.json*
