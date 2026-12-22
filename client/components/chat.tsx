@@ -232,7 +232,7 @@ function Reply({ chat, message, onDecide }: { chat: string; message: AssistantMe
             ))}
           </ul>
         )}
-        {message.emails?.map((email, i) => <EmailCard key={i} email={email} onSend={() => sendEmail(chat, message.id, i)} />)}
+        {message.emails?.length ? <EmailList chat={chat} messageId={message.id} emails={message.emails} /> : null}
         {message.sql && <CodeBlock code={message.sql} language="sql" />}
         {message.diagram && <div className="reply-diagram" dir="ltr"><Diagram code={message.diagram} /></div>}
         {message.records?.map((r) => (
@@ -293,23 +293,86 @@ function ActivityRow({ activity: a }: { activity: Activity }) {
   );
 }
 
-/** An email a connected tool wrote, laid out like the mail itself. */
-function EmailCard({ email: saved, onSend }: { email: Email; onSend: () => Promise<Email> }) {
+/** The emails of a reply. Several sendable drafts get one Send all button. */
+function EmailList({ chat, messageId, emails: saved }: { chat: string; messageId: string; emails: Email[] }) {
   const { tr, msg } = useI18n();
-  const [email, setEmail] = useState(saved);
+  const [emails, setEmails] = useState(saved);
+  const [busy, setBusy] = useState<Set<number>>(new Set());
+  const [asking, setAsking] = useState(false);
+  const [error, setError] = useState("");
+  const canSend = (e: Email) => e.status === "draft" && !!e.draftId && e.to.length + (e.cc?.length ?? 0) > 0;
+  const sendable = emails.flatMap((e, i) => (canSend(e) ? [i] : []));
+
+  async function sendOne(i: number) {
+    setBusy((b) => new Set(b).add(i));
+    try {
+      const sent = await sendEmail(chat, messageId, i);
+      setEmails((list) => list.map((e, j) => (j === i ? sent : e)));
+    } finally {
+      setBusy((b) => {
+        const next = new Set(b);
+        next.delete(i);
+        return next;
+      });
+    }
+  }
+
+  async function sendAll() {
+    setAsking(false);
+    setError("");
+    // One after another, so a failure stops the rest and is easy to see.
+    for (const i of sendable) {
+      try {
+        await sendOne(i);
+      } catch (e) {
+        setError(errorMessage(e));
+        return;
+      }
+    }
+  }
+
+  return (
+    <div className="email-list">
+      {sendable.length > 1 && (
+        <div className="email-list-bar">
+          {asking ? (
+            <>
+              <span>{tr("Send all {n} drafts now?", { n: sendable.length })}</span>
+              <span className="email-actions">
+                <button type="button" className="button" onClick={() => setAsking(false)}>{tr("Cancel")}</button>
+                <button type="button" className="button primary" autoFocus onClick={sendAll}>{tr("Send now")}</button>
+              </span>
+            </>
+          ) : (
+            <>
+              <span className="muted">{tr("{n} drafts ready to send", { n: sendable.length })}</span>
+              <button type="button" className="button primary email-send" disabled={busy.size > 0} onClick={() => setAsking(true)}>{tr(busy.size ? "Sending" : "Send all")}<Icon name="send" /></button>
+            </>
+          )}
+        </div>
+      )}
+      {error && <p className="error-text" role="alert">{msg(error)}</p>}
+      {emails.map((email, i) => <EmailCard key={i} email={email} sending={busy.has(i)} onSend={canSend(email) ? () => sendOne(i) : undefined} />)}
+    </div>
+  );
+}
+
+/** An email a connected tool wrote, laid out like the mail itself. */
+function EmailCard({ email, sending: busy, onSend }: { email: Email; sending: boolean; onSend?: () => Promise<void> }) {
+  const { tr, msg } = useI18n();
   const [copied, setCopied] = useState(false);
-  const [sending, setSending] = useState<"ask" | "busy" | null>(null);
+  const [asking, setAsking] = useState(false);
   const [error, setError] = useState("");
   const draft = email.status === "draft";
+  const sending: "ask" | "busy" | null = busy ? "busy" : asking ? "ask" : null;
+  const setSending = (value: "ask" | null) => setAsking(value === "ask");
   async function send() {
-    setSending("busy");
+    setAsking(false);
     setError("");
     try {
-      setEmail(await onSend());
+      await onSend?.();
     } catch (e) {
       setError(errorMessage(e));
-    } finally {
-      setSending(null);
     }
   }
   async function copy() {
@@ -324,7 +387,7 @@ function EmailCard({ email: saved, onSend }: { email: Email; onSend: () => Promi
         <span className="email-actions">
           <button type="button" className="icon-button" title={tr(copied ? "Copied" : "Copy")} aria-label={tr(copied ? "Copied" : "Copy")} onClick={copy}><Icon name={copied ? "check" : "copy"} /></button>
           {email.url && <a href={email.url} target="_blank" rel="noreferrer" className="button email-open">{tr(draft ? "Open draft" : "Open in Gmail")}<Icon name="arrow" /></a>}
-          {draft && email.draftId && sending !== "ask" && (
+          {draft && onSend && sending !== "ask" && (
             <button type="button" className="button primary email-send" disabled={sending === "busy"} onClick={() => setSending("ask")}>{tr(sending === "busy" ? "Sending" : "Send")}<Icon name="send" /></button>
           )}
         </span>
@@ -342,7 +405,7 @@ function EmailCard({ email: saved, onSend }: { email: Email; onSend: () => Promi
       <div className="email-head">
         <h3 className="email-subject" dir="auto">{email.subject || tr("(no subject)")}</h3>
         <div className="email-people">
-          <People label={tr("To")} people={email.to} />
+          {email.to.length ? <People label={tr("To")} people={email.to} /> : <p className="muted email-missing">{tr("No recipient yet: add one in Gmail before sending.")}</p>}
           {email.cc?.length ? <People label={tr("Cc")} people={email.cc} /> : null}
         </div>
       </div>

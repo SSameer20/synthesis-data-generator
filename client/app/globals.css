@@ -3612,3 +3612,25 @@ a.inline-tag:hover {
   padding: 10px 22px 0;
   font-size: 13px;
 }
+.email-list {
+  display: grid;
+  gap: 14px;
+  max-width: 720px;
+  margin-top: 14px;
+}
+.email-list .email-card {
+  margin-top: 0;
+}
+.email-list-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px 10px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  font-size: 13px;
+  font-weight: 500;
+}

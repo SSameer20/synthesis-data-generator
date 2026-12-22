@@ -407,6 +407,10 @@ export const ARABIC = {
   "Manage the AI model, database servers, integrations and how the dashboard looks.": "أدِر نموذج الذكاء الاصطناعي وخوادم قواعد البيانات والتكاملات وشكل لوحة التحكم.",
 
   // Email cards
+  "No recipient yet: add one in Gmail before sending.": "لا يوجد مستلم بعد: أضف مستلمًا في Gmail قبل الإرسال.",
+  "Send all {n} drafts now?": "إرسال كل المسودات ({n}) الآن؟",
+  "{n} drafts ready to send": "{n} مسودات جاهزة للإرسال",
+  "Send all": "إرسال الكل",
   "Send this email?": "إرسال هذا البريد؟",
   "Send this email to {to} now?": "إرسال هذا البريد إلى {to} الآن؟",
   "Send now": "أرسل الآن",

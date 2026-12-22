@@ -64,6 +64,39 @@ const list = (value: unknown): string[] => (Array.isArray(value) ? value.map(Str
 
 /** Tools that write an email, by their MCP name (Gmail: create_draft, update_draft, send_message, reply, forward). */
 const EMAIL_TOOL = /(create_draft|update_draft|send_message|send_email|reply|forward)$/;
+/** Tools that read drafts: what they find is shown as cards too, so each can be sent from the chat. */
+const LIST_DRAFTS = /list_drafts$/;
+const GET_DRAFT = /get_draft$/;
+const MAX_DRAFT_CARDS = 10;
+
+interface GmailDraft {
+  id?: string;
+  subject?: string;
+  toRecipients?: string[];
+  ccRecipients?: string[];
+  plaintextBody?: string;
+  htmlBody?: string;
+  viewUrl?: string;
+}
+
+const parse = (result: unknown): Record<string, unknown> | undefined => {
+  try {
+    return typeof result === "string" ? JSON.parse(result) : (result as Record<string, unknown>);
+  } catch {
+    return undefined;
+  }
+};
+
+const draftEmail = (d: GmailDraft): Email => ({
+  status: "draft",
+  to: d.toRecipients ?? [],
+  ...(d.ccRecipients?.length && { cc: d.ccRecipients }),
+  subject: d.subject ?? "",
+  body: d.htmlBody ? htmlToText(d.htmlBody) : d.plaintextBody ?? "",
+  attachments: [],
+  url: d.viewUrl,
+  draftId: d.id,
+});
 
 /**
  * Wraps MCP tools with what only the app can do:
@@ -72,7 +105,27 @@ const EMAIL_TOOL = /(create_draft|update_draft|send_message|send_email|reply|for
  * - tools that write an email report it, so the chat can show it as a card.
  */
 export function withAppFiles(tools: StructuredToolInterface[], context: AppContext): StructuredToolInterface[] {
+  const getDraft = tools.find((t) => GET_DRAFT.test(t.name));
   return tools.map((original) => {
+    if (LIST_DRAFTS.test(original.name) || GET_DRAFT.test(original.name)) {
+      return tool(
+        async (input: Record<string, unknown>) => {
+          const result = await original.invoke(input);
+          const found = parse(result);
+          if (GET_DRAFT.test(original.name)) {
+            if (found?.id) context.onEmail(draftEmail(found as GmailDraft));
+          } else if (getDraft) {
+            // The list has no subjects or bodies: each draft is read for its card.
+            for (const d of ((found?.drafts as GmailDraft[]) ?? []).slice(0, MAX_DRAFT_CARDS)) {
+              const full = parse(await getDraft.invoke({ draftId: d.id }).catch(() => undefined));
+              if (full?.id) context.onEmail(draftEmail(full as GmailDraft));
+            }
+          }
+          return result;
+        },
+        { name: original.name, description: original.description, schema: original.schema as JsonSchema7Type },
+      ) as unknown as StructuredToolInterface;
+    }
     const schema = original.schema as JsonSchema;
     const takesFiles = !!schema?.properties?.attachments;
     const writesEmail = EMAIL_TOOL.test(original.name);
