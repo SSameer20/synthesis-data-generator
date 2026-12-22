@@ -466,6 +466,8 @@ export interface Integration {
   connectedAt?: string;
   /** The server has an OAuth app for it, so "Authenticate" opens the sign-in page. */
   oauth: boolean;
+  /** The MCP server it connects to. */
+  url: string;
   /** The .env names of its OAuth app, for when oauth is false. */
   envNames: string;
 }

@@ -1,3 +1,4 @@
+import { runIntegrationAgent } from "../agent/integration-agent.js";
 import { Annotation, END, START, StateGraph } from "@langchain/langgraph";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
@@ -504,6 +505,16 @@ export async function runPipeline(
       log("orchestrator", "Run finished", { reply: text });
       compactMemory(updated);
       return await answerWith({ reply: text, records: found.tables.filter((t) => t.rows.length) });
+    }
+    if (state.intake?.intent === "integration") {
+      // Gmail and other connected tools: a tool-calling agent, nothing is generated.
+      const started = Date.now();
+      const text = await runIntegrationAgent(request, conversation.messages);
+      log("orchestrator", "Integration agent replied", { tool: "integration_agent", durationMs: Date.now() - started });
+      const updated = await remember([{ role: "user", text: request.slice(0, MAX_REMEMBERED) }, { role: "assistant", text }], { openRequests: [], questionsAsked: 0 });
+      log("orchestrator", "Run finished", { reply: text });
+      compactMemory(updated);
+      return await answerWith({ reply: text });
     }
     if (state.intake?.intent === "sql") {
       // Only written, never run. A schema attached or proposed but not created yet works too.

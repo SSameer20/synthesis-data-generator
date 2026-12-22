@@ -175,11 +175,11 @@ app.put("/api/settings", async (req, res) => {
   res.json(getPublicSettings());
 });
 
-app.get("/api/integrations", (_req, res) => {
-  res.json(listIntegrations());
+app.get("/api/integrations", async (_req, res) => {
+  res.json(await listIntegrations());
 });
 
-app.patch("/api/integrations/:id", (req, res) => {
+app.patch("/api/integrations/:id", async (req, res) => {
   const input = z.object({ enabled: z.boolean() }).safeParse(req.body);
   if (!isIntegrationId(req.params.id) || !input.success) {
     res.status(400).json({ error: "Unknown integration." });
@@ -191,26 +191,26 @@ app.patch("/api/integrations/:id", (req, res) => {
     res.status(400).json({ error: e instanceof IntegrationError ? e.message : "Could not change the integration." });
     return;
   }
-  res.json(listIntegrations());
+  res.json(await listIntegrations());
 });
 
-app.delete("/api/integrations/:id", (req, res) => {
+app.delete("/api/integrations/:id", async (req, res) => {
   if (!isIntegrationId(req.params.id)) {
     res.status(404).json({ error: "Unknown integration." });
     return;
   }
   disconnect(req.params.id);
-  res.json(listIntegrations());
+  res.json(await listIntegrations());
 });
 
 // Opened in a popup: sends the browser on to the provider's sign-in page.
-app.get("/api/integrations/:id/auth", (req, res) => {
+app.get("/api/integrations/:id/auth", async (req, res) => {
   if (!isIntegrationId(req.params.id)) {
     res.status(404).send("Unknown integration.");
     return;
   }
   try {
-    res.redirect(authorizeUrl(req.params.id));
+    res.redirect(await authorizeUrl(req.params.id));
   } catch (e) {
     res.status(400).type("html").send(authDone(false, e instanceof IntegrationError ? e.message : "Sign-in failed."));
   }

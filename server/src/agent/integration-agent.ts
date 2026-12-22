@@ -1,0 +1,32 @@
+import { MultiServerMCPClient } from "@langchain/mcp-adapters";
+import { createAgent } from "langchain";
+import { activeIntegrationNames, getMcpServers } from "../integrations.js";
+import { createChatModel } from "./model.js";
+
+/** Names of the connected integrations, for the intake prompt. */
+export const usableIntegrations = activeIntegrationNames;
+
+const SYSTEM = () => `You act in the user's connected tools on their behalf, through the tools of their MCP servers. Today is ${new Date().toISOString().slice(0, 10)}.
+- To write, draft or prepare an email, create a draft. Send only when the user clearly says to send it now.
+- Write complete emails: a subject, a greeting, a clear body and a sign-off. Never invent an email address: if none is given, ask for it.
+- After acting, say in one or two sentences what you did, then show the key details (for an email: subject and body; for a Jira issue: its key and summary).
+- If a tool fails, say what went wrong in plain words. If it says the token is invalid or expired, tell the user to sign in again in Settings, Integrations.`;
+
+/** Runs a request with the tools of every connected MCP server and returns the reply text. */
+export async function runIntegrationAgent(request: string, earlier: { role: "user" | "assistant"; text: string }[]): Promise<string> {
+  const servers = await getMcpServers();
+  if (!Object.keys(servers).length) return "No integration is turned on. Connect one in Settings, Integrations.";
+  // A server that cannot be reached is skipped, so the others still work.
+  const client = new MultiServerMCPClient({ mcpServers: servers, onConnectionError: "ignore" });
+  try {
+    const tools = await client.getTools();
+    if (!tools.length) return "Could not reach the connected integrations. Try signing in again in Settings, Integrations.";
+    const agent = createAgent({ model: (await createChatModel(request)).model, tools, systemPrompt: SYSTEM() });
+    const result = await agent.invoke({
+      messages: [...earlier.slice(-6).map((m) => ({ role: m.role, content: m.text })), { role: "user" as const, content: request }],
+    });
+    return result.messages.at(-1)?.text || "Done.";
+  } finally {
+    await client.close();
+  }
+}

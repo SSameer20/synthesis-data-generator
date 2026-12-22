@@ -1,3 +1,4 @@
+import { usableIntegrations } from "../agent/integration-agent.js";
 import * as z from "zod";
 import type { Conversation } from "./conversation.js";
 import { cleanMermaid, type DiagramKind } from "./diagram.js";
@@ -23,7 +24,7 @@ const questionSchema = z.object({
 export type Question = z.infer<typeof questionSchema>;
 
 const replySchema = z.object({
-  intent: z.enum(["create", "query", "sql", "show_schema", "propose", "architecture", "chat"]),
+  intent: z.enum(["create", "query", "sql", "show_schema", "propose", "architecture", "integration", "chat"]),
   request: z.string().describe("The rewritten request"),
   questions: z.array(questionSchema).describe("Clarifying questions, usually none"),
   reply: z.string().nullable().describe("Answer to a message that asks for no data, or null"),
@@ -50,6 +51,7 @@ const DEFAULT_REPLIES = {
   show_schema: "Here is the schema.",
   propose: "Here is a proposed schema.",
   architecture: "Here is the architecture.",
+  integration: "On it.",
   chat: "What data do you need?",
 };
 
@@ -61,6 +63,7 @@ First pick the intent of the latest message. Judge what the user wants to end up
 - show_schema: to see, understand or get an explanation of the existing tables, or of tables in an attached file, as a whole, their design or how they relate. "What is the schema design?" means this project's schema, not a definition.
 - propose: a new design or a change to look at first, without data. Always draw the full design, unchanged tables included.
 - architecture: how the app or system behind the data works, its parts or flow.
+- integration: the user wants something done in a tool listed under "Connected tools" in the message, such as writing, drafting or sending an email, or searching or reading their inbox. Only for tools listed there; when the tool is not listed, use chat and say it can be connected in Settings, Integrations. Leave reply null. A column, table or rows named email is about data, never integration.
 - chat: anything else, such as a greeting, thanks or a question about a detail ("how many orders are there?", "what is this column?"). Also what the app can do, and anything outside it: answer kindly, never refuse with a rule; say in one sentence what you can help with. The app can ${ABILITIES}. Exporting is started with the Export button of a project; databases are added in Settings. Never claim that something was inserted or exported unless the message contains the details of that job.
 A question that only asks for information is never create, and neither is a message that says no data is needed.
 Then fill the fields. Unless the intent is create: request = "", tables and removed empty.
@@ -157,6 +160,7 @@ export async function intake(ask: AskLlm, conversation: Conversation, openReques
   const log = describeTimeline(conversation.timeline);
   const user = [
     project && `Current project: ${project}`,
+    `Connected tools: ${usableIntegrations().join(", ") || "none"}`,
     current && `Existing tables:\n${current.tables.map((t) => `${t.name}, ${t.rows} rows (${t.columns.map((c) => c.name + (c.references ? ` -> ${c.references}` : "")).join(", ")})`).join("\n")}`,
     conversation.summary && `Summary of earlier conversation:\n${conversation.summary}`,
     otherProjects && `Earlier in this chat, about other projects:\n${otherProjects}`,
