@@ -21,7 +21,7 @@ export async function runIntegrationAgent(request: string, earlier: { role: "use
   try {
     const tools = await client.getTools();
     if (!tools.length) return "Could not reach the connected integrations. Try signing in again in Settings, Integrations.";
-    const agent = createAgent({ model: (await createChatModel(request)).model, tools, systemPrompt: SYSTEM() });
+    const agent = createAgent({ model: (await createChatModel(request, undefined, true)).model, tools, systemPrompt: SYSTEM() });
     const result = await agent.invoke({
       messages: [...earlier.slice(-6).map((m) => ({ role: m.role, content: m.text })), { role: "user" as const, content: request }],
     });

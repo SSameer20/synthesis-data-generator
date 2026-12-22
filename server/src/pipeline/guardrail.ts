@@ -66,3 +66,21 @@ export async function guardrail(ask: AskLlm, safe: string, lastReply = ""): Prom
   if (!verdict.allowed) throw new RejectedError(`Request blocked: ${verdict.reason}`);
   return safe;
 }
+
+const EMAIL_MARKER = "[REDACTED_EMAIL]";
+
+/**
+ * Puts back the email addresses of `original` into its redacted copy. Only for the integration agent,
+ * which needs real recipients to act; everything stored or shown keeps the redacted text.
+ */
+export function restoreEmails(redacted: string, original: string): string {
+  const emails = detectEmail(asciiDigits(original)).map((e) => e.text);
+  if (!emails.length) return redacted;
+  const markers = redacted.split(EMAIL_MARKER).length - 1;
+  if (markers === emails.length) {
+    let i = 0;
+    return redacted.replaceAll(EMAIL_MARKER, () => emails[i++]);
+  }
+  // A rewritten prompt may have moved the markers: name the addresses instead.
+  return `${redacted}\n\nEmail addresses in this message, in order: ${emails.join(", ")}`;
+}

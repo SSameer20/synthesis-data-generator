@@ -9,7 +9,7 @@ import { PRODUCTS } from "../etl/database.js";
 import { getTarget } from "../etl/targets.js";
 import { cleanMermaid, drawWithModel, readErTables, schemaDiagram, tableBlocks } from "./diagram.js";
 import { BATCH_COLUMNS, generateBatch, type Batch, type RunCache } from "./generator.js";
-import { guardrail, isPlainSchemaRequest, needsGuardrail, redactPii, RejectedError } from "./guardrail.js";
+import { guardrail, isPlainSchemaRequest, needsGuardrail, redactPii, RejectedError, restoreEmails } from "./guardrail.js";
 import { CHANGE_QUESTION, isSameDesign, readAnswer, readRowCount, SAMPLE_ROWS, sampleOf, scaleRows, stageQuestion, totalRows, withRowsOf, type Guide, type GuideStage } from "./guide.js";
 import { asksForNewSchema, intake, isPlainDiagramRequest, isPlainEdit, plainIntake, questionText, type Intake, type Question } from "./intake.js";
 import { askModel, type AskLlm } from "./llm.js";
@@ -509,7 +509,8 @@ export async function runPipeline(
     if (state.intake?.intent === "integration") {
       // Gmail and other connected tools: a tool-calling agent, nothing is generated.
       const started = Date.now();
-      const text = await runIntegrationAgent(request, conversation.messages);
+      // Recipients must be real addresses: only this agent gets them back, from the current message.
+      const text = await runIntegrationAgent([...conversation.openRequests, restoreEmails(state.prompt, prompt)].join("\n"), conversation.messages);
       log("orchestrator", "Integration agent replied", { tool: "integration_agent", durationMs: Date.now() - started });
       const updated = await remember([{ role: "user", text: request.slice(0, MAX_REMEMBERED) }, { role: "assistant", text }], { openRequests: [], questionsAsked: 0 });
       log("orchestrator", "Run finished", { reply: text });

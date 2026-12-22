@@ -14,8 +14,11 @@ export function createLocalModel({ model, apiKey, baseUrl }: LlmConfig, extra?: 
   return new ChatOpenAI({ model, apiKey: apiKey ?? "local", configuration: { baseURL: baseUrl }, useResponsesApi: false, temperature: 0.2, maxRetries: 1, timeout: LOCAL_TIMEOUT_MS, modelKwargs: extra });
 }
 
-/** The chat model chosen in the settings, set up for `request`. */
-export async function createChatModel(request: string, config = getLlmConfig()): Promise<{ model: ChatOpenAI | ChatGoogle | ChatOllama; name: string }> {
+/**
+ * The chat model chosen in the settings, set up for `request`. `withTools`: for an agent that calls
+ * tools; OpenAI then uses the Responses API, as Chat Completions refuses tools with reasoning on some models.
+ */
+export async function createChatModel(request: string, config = getLlmConfig(), withTools = false): Promise<{ model: ChatOpenAI | ChatGoogle | ChatOllama; name: string }> {
   const { provider, model: name, apiKey } = config;
   if (provider === "local" && name && (await isOllama(config.baseUrl!))) return { model: createOllamaModel(config, needsThinking(request)), name };
   if (provider === "local") return { model: createLocalModel(config), name };
@@ -23,7 +26,7 @@ export async function createChatModel(request: string, config = getLlmConfig()):
   // LangChain waits and retries on rate limits.
   const model =
     provider === "openai"
-      ? new ChatOpenAI({ model: name, apiKey, reasoning: { effort: "low" }, maxRetries: 5, timeout: 180_000 })
+      ? new ChatOpenAI({ model: name, apiKey, reasoning: { effort: "low" }, maxRetries: 5, timeout: 180_000, ...(withTools && { useResponsesApi: true }) })
       : new ChatGoogle({ model: name, apiKey, maxRetries: 5 });
   return { model, name };
 }
