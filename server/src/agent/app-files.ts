@@ -21,6 +21,8 @@ export interface Email {
   attachments: string[];
   /** Opens it in the mail app. */
   url?: string;
+  /** A draft's Gmail id, so the Send button of its card can send it. */
+  draftId?: string;
 }
 
 export interface AppContext {
@@ -113,6 +115,7 @@ export function withAppFiles(tools: StructuredToolInterface[], context: AppConte
             body: html ? htmlToText(html) : String(args.body ?? ""),
             attachments: ((args.attachments as { filename?: string }[]) ?? []).map((a) => a.filename ?? "attachment"),
             url: /"viewUrl":\s*"([^"]+)"/.exec(text.replace(/\\"/g, '"'))?.[1],
+            ...(/draft/.test(original.name) && { draftId: /"id":\s*"([^"]+)"/.exec(text.replace(/\\"/g, '"'))?.[1] ?? (typeof args.draftId === "string" ? args.draftId : undefined) }),
           });
         }
         return result;

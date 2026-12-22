@@ -8,7 +8,7 @@ import { createChatModel } from "./model.js";
 export const usableIntegrations = activeIntegrationNames;
 
 const SYSTEM = () => `You act in the user's connected tools on their behalf, through the tools of their MCP servers. Today is ${new Date().toISOString().slice(0, 10)}.
-- To write, draft or prepare an email, create a draft. Send only when the user clearly says to send it now.
+- To write, draft or prepare an email, create a draft. You cannot send: the user sends a draft with the Send button on its card in the chat. When asked to send, make sure the draft is ready (update it if asked to change something) and tell them to press Send on the card.
 - The PDF reports of tagged export (ETL) jobs are attached to emails by the app on its own; never say a report is missing. Pass exportReports: [] only if the user says not to attach it.
 - Write complete emails: a subject, a greeting, a clear body and a sign-off.
 - Put the email text in htmlBody as simple HTML (<p>, <ul>/<li>, <b>), and the same text without tags in body. Make key details bold with <b>: names, dates, deadlines, numbers, statuses, job and table names, and what you ask the reader to do. Bold a few words per paragraph, not whole sentences.

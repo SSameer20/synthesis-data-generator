@@ -11,7 +11,8 @@ import { askAssistant } from "./agent/agent.js";
 import { redactPii } from "./pipeline/guardrail.js";
 import { readLogPage } from "./pipeline/log-pages.js";
 import { AttachmentError, extractFile, MAX_FILE_TEXT } from "./attachments.js";
-import { BusyError, deleteConversation, getConversation, isBusy, listConversations, renameConversation, renameInConversations, sendMessage, type Conversation } from "./conversations.js";
+import { sendGmailDraft } from "./agent/send-email.js";
+import { BusyError, markEmailSent, deleteConversation, getConversation, isBusy, listConversations, renameConversation, renameInConversations, sendMessage, type Conversation } from "./conversations.js";
 import { exportReport } from "./etl/report.js";
 import { getInsights } from "./insights.js";
 import { getProjectDetail, getVersion } from "./projects.js";
@@ -70,6 +71,27 @@ app.get("/api/conversations/:id", (req, res) => {
 });
 
 const titleSchema = z.object({ title: z.string().transform((t) => t.replace(/\s+/g, " ").trim()).pipe(z.string().min(1).max(60)) });
+
+// The Send button of a draft card: the user's click is the approval to send that draft.
+app.post("/api/conversations/:id/messages/:messageId/emails/:index/send", async (req, res) => {
+  const conversation = getConversation(req.params.id);
+  const message = conversation?.messages.find((m) => m.id === req.params.messageId);
+  const email = message?.role === "assistant" ? message.emails?.[Number(req.params.index)] : undefined;
+  if (!conversation || !email) {
+    res.status(404).json({ error: "This email does not exist." });
+    return;
+  }
+  if (email.status === "sent" || !email.draftId) {
+    res.status(400).json({ error: "This email was already sent." });
+    return;
+  }
+  try {
+    const { url } = await sendGmailDraft(email.draftId);
+    res.json(markEmailSent(conversation, req.params.messageId, Number(req.params.index), url));
+  } catch (e) {
+    res.status(502).json({ error: e instanceof Error ? e.message : "Gmail could not send the email." });
+  }
+});
 
 app.patch("/api/conversations/:id", (req, res) => {
   const input = titleSchema.safeParse(req.body);

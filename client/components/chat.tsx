@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { errorMessage, filePage, getConversation, sendMessage, type Activity, type AssistantMessage, type Conversation, type Email, type MessageInput, type UserMessage } from "@/lib/api";
+import { errorMessage, filePage, getConversation, sendEmail, sendMessage, type Activity, type AssistantMessage, type Conversation, type Email, type MessageInput, type UserMessage } from "@/lib/api";
 import { formatDuration } from "@/lib/format";
 import { useI18n } from "@/lib/i18n";
 import { CHAT_TEXT, textFormat } from "@/lib/language";
@@ -118,7 +118,7 @@ export function Chat({ id }: { id: string }) {
             m.role === "user" ? (
               <UserBubble key={m.id} message={m} />
             ) : (
-              <Reply key={m.id} message={m} onDecide={m === last && canDecide && questions.length === 0 ? decide : undefined} />
+              <Reply key={m.id} chat={id} message={m} onDecide={m === last && canDecide && questions.length === 0 ? decide : undefined} />
             ),
           )}
           <div ref={end} />
@@ -192,7 +192,7 @@ function UserBubble({ message }: { message: UserMessage }) {
   );
 }
 
-function Reply({ message, onDecide }: { message: AssistantMessage; onDecide?: () => Promise<void> }) {
+function Reply({ chat, message, onDecide }: { chat: string; message: AssistantMessage; onDecide?: () => Promise<void> }) {
   const { language: page, tr, msg, time } = useI18n();
   const { status, result, project, activity } = message;
   const [error, setError] = useState("");
@@ -232,7 +232,7 @@ function Reply({ message, onDecide }: { message: AssistantMessage; onDecide?: ()
             ))}
           </ul>
         )}
-        {message.emails?.map((email, i) => <EmailCard key={i} email={email} />)}
+        {message.emails?.map((email, i) => <EmailCard key={i} email={email} onSend={() => sendEmail(chat, message.id, i)} />)}
         {message.sql && <CodeBlock code={message.sql} language="sql" />}
         {message.diagram && <div className="reply-diagram" dir="ltr"><Diagram code={message.diagram} /></div>}
         {message.records?.map((r) => (
@@ -294,25 +294,95 @@ function ActivityRow({ activity: a }: { activity: Activity }) {
 }
 
 /** An email a connected tool wrote, laid out like the mail itself. */
-function EmailCard({ email }: { email: Email }) {
-  const { tr } = useI18n();
+function EmailCard({ email: saved, onSend }: { email: Email; onSend: () => Promise<Email> }) {
+  const { tr, msg } = useI18n();
+  const [email, setEmail] = useState(saved);
+  const [copied, setCopied] = useState(false);
+  const [sending, setSending] = useState<"ask" | "busy" | null>(null);
+  const [error, setError] = useState("");
+  const draft = email.status === "draft";
+  async function send() {
+    setSending("busy");
+    setError("");
+    try {
+      setEmail(await onSend());
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setSending(null);
+    }
+  }
+  async function copy() {
+    await navigator.clipboard.writeText(`${email.subject}\n\n${email.body.replace(/\*\*/g, "")}`);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1500);
+  }
   return (
-    <article className="email-card" dir="ltr" aria-label={tr(email.status === "draft" ? "Email draft" : "Sent email")}>
-      <header>
-        <span className="email-kind"><Icon name="mail" />{tr(email.status === "draft" ? "Draft" : "Sent")}</span>
-        {email.url && <a href={email.url} target="_blank" rel="noreferrer" className="email-open">{tr("Open in Gmail")}<Icon name="arrow" /></a>}
+    <article className={`email-card ${email.status}`} dir="ltr" aria-label={tr(draft ? "Email draft" : "Sent email")}>
+      <header className="email-bar">
+        <span className="email-status"><Icon name="mail" />{tr(draft ? "Draft saved in Gmail" : "Sent from Gmail")}</span>
+        <span className="email-actions">
+          <button type="button" className="icon-button" title={tr(copied ? "Copied" : "Copy")} aria-label={tr(copied ? "Copied" : "Copy")} onClick={copy}><Icon name={copied ? "check" : "copy"} /></button>
+          {email.url && <a href={email.url} target="_blank" rel="noreferrer" className="button email-open">{tr(draft ? "Open draft" : "Open in Gmail")}<Icon name="arrow" /></a>}
+          {draft && email.draftId && sending !== "ask" && (
+            <button type="button" className="button primary email-send" disabled={sending === "busy"} onClick={() => setSending("ask")}>{tr(sending === "busy" ? "Sending" : "Send")}<Icon name="send" /></button>
+          )}
+        </span>
       </header>
-      <dl>
-        <dt>{tr("To")}</dt><dd>{email.to.join(", ")}</dd>
-        {email.cc?.length ? <><dt>{tr("Cc")}</dt><dd>{email.cc.join(", ")}</dd></> : null}
-        <dt>{tr("Subject")}</dt><dd className="email-subject" dir="auto">{email.subject}</dd>
-      </dl>
-      <div className="email-body" dir="auto"><InlineCode text={email.body} /></div>
+      {sending === "ask" && (
+        <div className="email-confirm" role="alertdialog" aria-label={tr("Send this email?")}>
+          <span>{tr("Send this email to {to} now?", { to: email.to.join(", ") })}</span>
+          <span className="email-actions">
+            <button type="button" className="button" onClick={() => setSending(null)}>{tr("Cancel")}</button>
+            <button type="button" className="button primary" autoFocus onClick={send}>{tr("Send now")}</button>
+          </span>
+        </div>
+      )}
+      {error && <p className="email-error error-text" role="alert">{msg(error)}</p>}
+      <div className="email-head">
+        <h3 className="email-subject" dir="auto">{email.subject || tr("(no subject)")}</h3>
+        <div className="email-people">
+          <People label={tr("To")} people={email.to} />
+          {email.cc?.length ? <People label={tr("Cc")} people={email.cc} /> : null}
+        </div>
+      </div>
+      <div className="email-body" dir="auto">
+        {email.body.split(/\n{2,}/).map((block, i) => <p key={i}><EmailText text={block} /></p>)}
+      </div>
       {email.attachments.length > 0 && (
-        <ul className="email-files">
-          {email.attachments.map((name, i) => <li key={i}><Icon name="clip" /><bdi>{name}</bdi></li>)}
-        </ul>
+        <footer className="email-files">
+          <p className="email-files-title"><Icon name="clip" />{tr(email.attachments.length === 1 ? "1 attachment" : "{n} attachments", { n: email.attachments.length })}</p>
+          <ul>
+            {email.attachments.map((name, i) => {
+              const type = /\.(\w+)$/.exec(name)?.[1]?.toUpperCase() ?? "FILE";
+              return (
+                <li key={i} className="email-file">
+                  <span className={`file-badge ${type.toLowerCase()}`}>{type}</span>
+                  <span className="email-file-name"><bdi className="ellipsis">{name}</bdi><span className="muted">{type === "PDF" ? tr("PDF report") : tr("Attachment")}</span></span>
+                </li>
+              );
+            })}
+          </ul>
+        </footer>
       )}
     </article>
   );
+}
+
+function People({ label, people }: { label: string; people: string[] }) {
+  return (
+    <div className="email-row">
+      <span className="email-label">{label}</span>
+      <ul>
+        {people.map((p) => (
+          <li key={p} className="person"><span className="avatar" aria-hidden="true">{p.trim()[0]?.toUpperCase()}</span><bdi>{p}</bdi></li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/** Email text: **bold** only, as the mail shows it; names are not styled as code here. */
+function EmailText({ text }: { text: string }) {
+  return text.split(/\*\*(?=\S)([^*\n]+?)(?<=\S)\*\*/).map((part, i) => (i % 2 ? <strong key={i}>{part}</strong> : part));
 }

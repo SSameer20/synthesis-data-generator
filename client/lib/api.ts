@@ -492,4 +492,10 @@ export interface Email {
   body: string;
   attachments: string[];
   url?: string;
+  /** Set on a draft that can be sent from its card. */
+  draftId?: string;
 }
+
+/** Sends a draft from its card; the click is the user's approval. */
+export const sendEmail = (chat: string, messageId: string, index: number) =>
+  request<Email>(`/api/conversations/${encodeURIComponent(chat)}/messages/${encodeURIComponent(messageId)}/emails/${index}/send`, { method: "POST" });

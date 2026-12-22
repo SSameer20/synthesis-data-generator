@@ -143,6 +143,16 @@ export const isRunning = (c: Conversation) => lastReply(c).status === "running";
 export const isBusy = (project: string) => [...conversations.values()].some((c) => isRunning(c) && lastReply(c).project === project);
 
 /** Changes only the title, so the chat keeps its place in the list. PII is redacted, as in messages. */
+/** A draft card was sent: it now shows as sent. */
+export function markEmailSent(conversation: Conversation, messageId: string, index: number, url?: string) {
+  const message = conversation.messages.find((m) => m.id === messageId);
+  const email = message?.role === "assistant" ? message.emails?.[index] : undefined;
+  if (!email) return undefined;
+  Object.assign(email, { status: "sent", draftId: undefined, ...(url && { url }) });
+  save();
+  return email;
+}
+
 export function renameConversation(conversation: Conversation, title: string) {
   conversation.title = redactPii(title);
   save();
