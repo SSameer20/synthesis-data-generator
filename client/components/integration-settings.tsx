@@ -1,15 +1,14 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { disconnectIntegration, errorMessage, getIntegrations, integrationAuthUrl, saveIntegrationToken, setIntegrationEnabled, type Integration, type IntegrationId } from "@/lib/api";
+import { disconnectIntegration, errorMessage, getIntegrations, integrationAuthUrl, setIntegrationEnabled, type Integration, type IntegrationId } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
 
 /** Tools the assistant can use through their MCP servers. Sign-ins are stored on the server in user.json. */
 export function IntegrationSettings() {
-  const { tr, msg } = useI18n();
+  const { tr, msg, rich } = useI18n();
   const [list, setList] = useState<Integration[] | null>(null);
   const [asking, setAsking] = useState<IntegrationId | null>(null);
-  const [token, setToken] = useState("");
   const [busy, setBusy] = useState<IntegrationId | null>(null);
   const [notice, setNotice] = useState({ text: "", error: false });
 
@@ -47,7 +46,6 @@ export function IntegrationSettings() {
     // Turning on without a sign-in asks to authenticate first.
     if (on && !item.connected) {
       setAsking(item.id);
-      setToken("");
       return;
     }
     if (!on && asking === item.id) setAsking(null);
@@ -57,6 +55,7 @@ export function IntegrationSettings() {
   function authenticate(item: Integration) {
     const popup = window.open(integrationAuthUrl(item.id), `auth-${item.id}`, "width=520,height=680");
     if (!popup) setNotice({ text: tr("Allow popups for this page to sign in."), error: true });
+    else setNotice({ text: tr("Waiting for the sign-in in the other window…"), error: false });
   }
 
   return (
@@ -87,22 +86,11 @@ export function IntegrationSettings() {
               <div className="integration-auth">
                 {item.oauth ? (
                   <>
-                    <p className="muted">{tr("Sign in to {name} to turn it on.", { name: item.name })}</p>
+                    <p className="muted">{tr("Sign in to {name} to turn it on. A new window opens for the sign-in.", { name: item.name })}</p>
                     <div><button type="button" className="button primary" onClick={() => authenticate(item)}>{tr("Authenticate")}</button></div>
                   </>
                 ) : (
-                  <form
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      void run(item.id, () => saveIntegrationToken(item.id, token.trim()), tr("Connected.")).then((ok) => ok && setAsking(null));
-                    }}
-                  >
-                    <p className="muted">{tr("Sign-in is not set up on the server. Paste a token instead: {hint}.", { hint: msg(item.tokenHint) })}</p>
-                    <div className="inline-field">
-                      <input type="password" autoComplete="off" spellCheck={false} aria-label={tr("Token")} placeholder={tr("Paste your token")} value={token} onChange={(e) => setToken(e.target.value)} />
-                      <button className="button primary" disabled={busy === item.id || token.trim().length < 8}>{tr("Save")}</button>
-                    </div>
-                  </form>
+                  <p className="muted">{rich("Sign-in for {name} is not set up yet. Add {env} to server/.env and restart the server.", { name: item.name, env: <code>{item.envNames}</code> })}</p>
                 )}
               </div>
             )}

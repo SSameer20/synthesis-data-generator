@@ -27,8 +27,8 @@ interface Provider {
   extraAuthParams: Record<string, string>;
   /** The signed-in account, shown in the settings. */
   account: (token: string) => Promise<string | undefined>;
-  /** What to paste when OAuth is not set up. */
-  tokenHint: string;
+  /** The .env names of its OAuth app, shown when they are missing. */
+  envNames: string;
 }
 
 const PROVIDERS: Record<IntegrationId, Provider> = {
@@ -47,7 +47,7 @@ const PROVIDERS: Record<IntegrationId, Provider> = {
       const res = await fetch("https://openidconnect.googleapis.com/v1/userinfo", { headers: { Authorization: `Bearer ${token}` } });
       return res.ok ? ((await res.json()) as { email?: string }).email : undefined;
     },
-    tokenHint: "A Google OAuth access token",
+    envNames: "GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET",
   },
   jira: {
     name: "Jira",
@@ -64,7 +64,7 @@ const PROVIDERS: Record<IntegrationId, Provider> = {
       const res = await fetch("https://api.atlassian.com/me", { headers: { Authorization: `Bearer ${token}` } });
       return res.ok ? ((await res.json()) as { email?: string }).email : undefined;
     },
-    tokenHint: "An Atlassian API key",
+    envNames: "ATLASSIAN_CLIENT_ID and ATLASSIAN_CLIENT_SECRET",
   },
 };
 
@@ -77,7 +77,6 @@ const metaSchema = z.object({
   expiresAt: z.number().optional(),
   account: z.string().optional(),
   scopes: z.array(z.string()).optional(),
-  method: z.enum(["oauth", "token"]).optional(),
   connectedAt: z.string().optional(),
 });
 type Meta = z.infer<typeof metaSchema>;
@@ -122,7 +121,8 @@ export interface PublicIntegration {
   connectedAt?: string;
   /** OAuth client id and secret are in .env, so "Authenticate" can open the sign-in page. */
   oauth: boolean;
-  tokenHint: string;
+  /** The .env names to set when oauth is false. */
+  envNames: string;
 }
 
 export function listIntegrations(): PublicIntegration[] {
@@ -134,23 +134,19 @@ export function listIntegrations(): PublicIntegration[] {
       id, name: p.name, description: p.description,
       enabled: !!meta?.enabled, connected: !!meta?.accessToken,
       account: meta?.account, connectedAt: meta?.connectedAt,
-      oauth: !!(p.clientId && p.clientSecret), tokenHint: p.tokenHint,
+      oauth: !!(p.clientId && p.clientSecret), envNames: p.envNames,
     };
   });
 }
 
 export function setEnabled(id: IntegrationId, enabled: boolean) {
+  // Turning on needs a sign-in first: that goes through authorizeUrl and finishAuthorization.
+  if (enabled && !read().integrations[id]?.accessToken) throw new IntegrationError(`Sign in to ${PROVIDERS[id].name} first.`);
   update(id, (meta) => ({ ...meta, enabled }));
 }
 
 export function disconnect(id: IntegrationId) {
   update(id, () => ({ enabled: false }));
-}
-
-/** A token pasted by hand, for when no OAuth app is set up. Checked against the provider first where it can be. */
-export async function saveToken(id: IntegrationId, token: string) {
-  const account = await PROVIDERS[id].account(token).catch(() => undefined);
-  update(id, () => ({ enabled: true, accessToken: token, account, method: "token", connectedAt: new Date().toISOString() }));
 }
 
 // ---- OAuth ----
@@ -205,7 +201,6 @@ export async function finishAuthorization(id: IntegrationId, code: string, state
     expiresAt: token.expires_in ? Date.now() + token.expires_in * 1000 : undefined,
     scopes: token.scope?.split(/[ ,]+/) ?? p.scopes,
     account,
-    method: "oauth",
     connectedAt: new Date().toISOString(),
   }));
 }

@@ -22,7 +22,7 @@ import { connect } from "./etl/database.js";
 import { listDatabases, readSchemaSnapshot, snapshotToSql } from "./etl/introspect.js";
 import { ExportError, previewCapacity, latestVersion, getExport, renameExport, isExporting, listAllExports, listExports, removeExports, renameInExports, startExport } from "./etl/exports.js";
 import { addConnection, connectionName, connectionUrl, getPublicTargets, markSource, renameConnection, removeConnection, removeTarget, renameTarget, setTarget, TargetError, urlInput } from "./etl/targets.js";
-import { authorizeUrl, disconnect, finishAuthorization, IntegrationError, isIntegrationId, listIntegrations, saveToken, setEnabled } from "./integrations.js";
+import { authorizeUrl, disconnect, finishAuthorization, IntegrationError, isIntegrationId, listIntegrations, setEnabled } from "./integrations.js";
 import { findLocalProblem, getPublicSettings, isKeyRefused, listLocalModels, localServerInput, LocalServerError, saveSettings, settingsInput } from "./settings.js";
 
 const app = express();
@@ -185,18 +185,12 @@ app.patch("/api/integrations/:id", (req, res) => {
     res.status(400).json({ error: "Unknown integration." });
     return;
   }
-  setEnabled(req.params.id, input.data.enabled);
-  res.json(listIntegrations());
-});
-
-// A token pasted by hand. POST, so it stays out of the URL.
-app.post("/api/integrations/:id/token", async (req, res) => {
-  const input = z.object({ token: z.string().trim().min(8).max(4096) }).safeParse(req.body);
-  if (!isIntegrationId(req.params.id) || !input.success) {
-    res.status(400).json({ error: "This does not look like a token." });
+  try {
+    setEnabled(req.params.id, input.data.enabled);
+  } catch (e) {
+    res.status(400).json({ error: e instanceof IntegrationError ? e.message : "Could not change the integration." });
     return;
   }
-  await saveToken(req.params.id, input.data.token);
   res.json(listIntegrations());
 });
 

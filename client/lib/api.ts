@@ -466,7 +466,8 @@ export interface Integration {
   connectedAt?: string;
   /** The server has an OAuth app for it, so "Authenticate" opens the sign-in page. */
   oauth: boolean;
-  tokenHint: string;
+  /** The .env names of its OAuth app, for when oauth is false. */
+  envNames: string;
 }
 
 const integrationUrl = (id: IntegrationId, rest = "") => `/api/integrations/${id}${rest}`;
@@ -474,7 +475,6 @@ const json = (method: string, body: unknown): RequestInit => ({ method, headers:
 
 export const getIntegrations = () => request<Integration[]>("/api/integrations");
 export const setIntegrationEnabled = (id: IntegrationId, enabled: boolean) => request<Integration[]>(integrationUrl(id), json("PATCH", { enabled }));
-export const saveIntegrationToken = (id: IntegrationId, token: string) => request<Integration[]>(integrationUrl(id, "/token"), json("POST", { token }));
 export const disconnectIntegration = (id: IntegrationId) => request<Integration[]>(integrationUrl(id), { method: "DELETE" });
 /** Opened in a popup; the server sends it on to the provider's sign-in page. */
 export const integrationAuthUrl = (id: IntegrationId) => integrationUrl(id, "/auth");
