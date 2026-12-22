@@ -150,19 +150,42 @@ export function Chat({ id }: { id: string }) {
   );
 }
 
+/** The text split at the given tags, longest first so "@shop-v2" wins over "@shop". */
+function splitTags(text: string, tags: string[]): { text: string; tag: boolean }[] {
+  if (!tags.length) return [{ text, tag: false }];
+  const escaped = [...tags].sort((a, b) => b.length - a.length).map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  return text.split(new RegExp(`(${escaped.join("|")})`)).filter(Boolean).map((part) => ({ text: part, tag: tags.includes(part) }));
+}
+
 function UserBubble({ message }: { message: UserMessage }) {
   const { tr, time } = useI18n();
+  const text = message.text ?? "";
+  const projectTag = message.project ? `@${message.project}${message.version ? `-${message.version}` : ""}` : "";
+  // Tags typed in the text show in place; older messages, sent without them, keep the chip row.
+  const showProject = !!projectTag && !text.includes(projectTag);
+  const otherJobs = message.jobs?.filter((j) => !text.includes(`@${j.name}`)) ?? [];
+  const inline = [...(projectTag && !showProject ? [projectTag] : []), ...(message.jobs ?? []).map((j) => `@${j.name}`).filter((t) => text.includes(t))];
   return (
     <article className="user-message" aria-label={tr("You")}>
       <div className="bubble">
-        {(message.project || message.jobs?.length || message.attachments.length > 0) && (
+        {(showProject || otherJobs.length > 0 || message.attachments.length > 0) && (
           <div className="chips">
-            {message.project && <span className="chip project">@{message.project}{message.version && `-${message.version}`}</span>}
-            {message.jobs?.map((j) => <Link key={j.id} href={`/exports/${j.id}`} className="chip job"><Icon name="jobs" />@{j.name}</Link>)}
+            {showProject && <span className="chip project">{projectTag}</span>}
+            {otherJobs.map((j) => <Link key={j.id} href={`/exports/${j.id}`} className="chip job"><Icon name="jobs" />@{j.name}</Link>)}
             {message.attachments.map((a, i) => <span className="chip" key={i}><Icon name="file" />{a.name}</span>)}
           </div>
         )}
-        {message.text && <div {...textFormat(message.text)}><InlineCode text={message.text} /></div>}
+        {message.text && (
+          <div {...textFormat(message.text)}>
+            {splitTags(message.text, inline).map((part, i) => {
+              if (!part.tag) return <InlineCode key={i} text={part.text} />;
+              const job = message.jobs?.find((j) => `@${j.name}` === part.text);
+              return job
+                ? <Link key={i} href={`/exports/${job.id}`} className="inline-tag job" dir="ltr">{part.text}</Link>
+                : <span key={i} className="inline-tag" dir="ltr">{part.text}</span>;
+            })}
+          </div>
+        )}
       </div>
       <time className="muted" dir="auto" dateTime={message.time}>{time(message.time)}</time>
     </article>

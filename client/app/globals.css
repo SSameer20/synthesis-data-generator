@@ -3286,3 +3286,18 @@ ul.branch > li:not(:last-child)::after {
     gap: 12px;
   }
 }
+
+/* @tags in a sent message, in the place they were typed. */
+.inline-tag {
+  display: inline-block;
+  padding: 0 6px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-secondary);
+  color: var(--casper-900);
+  font-weight: 500;
+  text-decoration: none;
+  unicode-bidi: isolate;
+}
+a.inline-tag:hover {
+  background: var(--casper-200);
+}

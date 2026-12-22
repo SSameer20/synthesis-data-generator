@@ -301,7 +301,10 @@ export function Composer({ draftKey, placeholder, dir = "ltr", disabled = false,
       const text = withoutTags(draft.text, tokens);
       // A message of only tags, such as "@shop-v2", still needs some text.
       const fallback = draft.attachments.some((a) => a.tag) ? tr("Replicate the attached schema with realistic test data.") : draft.text.trim();
-      await onSend({ text: text || (draft.jobs?.length && !draft.project ? "" : fallback), project: draft.project, version: draft.project ? draft.version : undefined, jobs: draft.jobs?.map((j) => j.id), attachments: draft.attachments.map(({ tag: _tag, ...a }) => a) });
+      // Tags stay where they were typed, so the sent message reads as written.
+      const full = draft.text.trim();
+      const replicate = draft.attachments.some((a) => a.tag);
+      await onSend({ text: text ? full : draft.jobs?.length && !draft.project ? "" : replicate ? `${full} ${fallback}` : full, project: draft.project, version: draft.project ? draft.version : undefined, jobs: draft.jobs?.map((j) => j.id), attachments: draft.attachments.map(({ tag: _tag, ...a }) => a) });
       setDraft({ text: "", project: undefined, version: undefined, jobs: undefined, attachments: [] });
       setMention(null);
     } catch (e) {
