@@ -403,6 +403,10 @@ export const ARABIC = {
   "Starting…": "جارٍ البدء…",
   "Start export": "بدء التصدير",
 
+  // Settings: tabs
+  "Manage the AI model, database servers and how the dashboard looks.": "أدِر نموذج الذكاء الاصطناعي وخوادم قواعد البيانات وشكل لوحة التحكم.",
+  General: "عام",
+
   // Settings: AI model
   "AI model": "نموذج الذكاء الاصطناعي",
   "Choose the AI model that understands requests, designs your data and picks tools.": "اختر نموذج الذكاء الاصطناعي الذي يفهم الطلبات ويصمّم بياناتك ويختار الأدوات.",

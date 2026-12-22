@@ -55,16 +55,17 @@ export function DatabaseSettings() {
   }
 
   return (
-    <section className="page settings databases">
-      <h2>{tr("Databases")}</h2>
-      <p className="muted">{tr("Servers to export datasets to. Each project gets its own database on the server you pick when exporting.")}</p>
+    <section className="settings-section databases">
+      <p className="muted section-intro">{tr("Servers to export datasets to. Each project gets its own database on the server you pick when exporting.")}</p>
       <form
         onSubmit={(e) => {
           e.preventDefault();
           void save();
         }}
       >
-        <label htmlFor="connection-name">{tr("Name")}</label>
+        <div className="setting-row">
+        <label className="setting-label" htmlFor="connection-name">{tr("Name")}</label>
+        <div className="setting-control">
         <input
           id="connection-name"
           className="connection-name"
@@ -74,7 +75,11 @@ export function DatabaseSettings() {
           value={name}
           onChange={(e) => setName(e.target.value)}
         />
-        <label htmlFor="connection-url">{tr("Connection string")}</label>
+        </div>
+        </div>
+        <div className="setting-row">
+        <label className="setting-label" htmlFor="connection-url">{tr("Connection string")}</label>
+        <div className="setting-control">
         <div className="field-row">
           <select aria-label={tr("Database type")} value={dialect} onChange={(e) => setDialect(e.target.value as Dialect)}>
             {(Object.keys(TYPES) as Dialect[]).map((d) => <option key={d} value={d}>{TYPES[d].name}</option>)}
@@ -90,7 +95,9 @@ export function DatabaseSettings() {
           />
         </div>
         <p className="muted">{tr("Checked before saving and stored on the server in targets.config.json. From then on only its name is shown, here and when exporting.")}</p>
-        <div className="settings-actions">
+        </div>
+        </div>
+        <div className="settings-actions setting-offset">
           <button className="button primary" disabled={saving || !url.trim() || !name.trim()}>{tr(saving ? "Connecting" : "Save connection")}</button>
         </div>
       </form>

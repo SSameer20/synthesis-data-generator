@@ -11,14 +11,13 @@ export function LanguageSetting() {
   const { language, tr } = useI18n();
   const setLanguage = useSetLanguage();
   return (
-    <fieldset className="language-setting">
-      <legend>{tr("Language")}</legend>
-      <div className="segmented">
+    <div className="language-setting setting-row">
+      <span className="setting-label" id="language-label">{tr("Language")}<span className="muted">{tr("Language of the dashboard. In chats, replies follow the language you write in.")}</span></span>
+      <div className="setting-control segmented" role="radiogroup" aria-labelledby="language-label">
         {(Object.keys(LANGUAGES) as Language[]).map((l) => (
           <label key={l} lang={l}><input type="radio" name="language" checked={language === l} onChange={() => setLanguage(l)} />{LANGUAGES[l]}</label>
         ))}
       </div>
-      <p className="muted">{tr("Language of the dashboard. In chats, replies follow the language you write in.")}</p>
-    </fieldset>
+    </div>
   );
 }

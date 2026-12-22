@@ -3,7 +3,6 @@
 import { useEffect, useState } from "react";
 import { errorMessage, getLocalModels, getSettings, saveSettings, type Provider, type Settings } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
-import { LanguageSetting } from "./language-setting";
 
 const NAMES: Record<Provider, string> = { openai: "OpenAI", gemini: "Gemini", local: "Local model" };
 
@@ -70,11 +69,8 @@ export function SettingsForm() {
   const canSave = local ? !!baseUrl.trim() && !!model.trim() && (localChanged || !!apiKey.trim()) : !!apiKey.trim() || (hasKey && !isActive);
 
   return (
-    <section className="page settings">
-      <h1>{tr("Settings")}</h1>
-      <LanguageSetting />
-      <h2>{tr("AI model")}</h2>
-      <p className="muted">{tr("Choose the AI model that understands requests, designs your data and picks tools.")}</p>
+    <section className="settings-section">
+      <p className="muted section-intro">{tr("Choose the AI model that understands requests, designs your data and picks tools.")}</p>
       {settings && (
         <form
           onSubmit={(e) => {
@@ -82,8 +78,9 @@ export function SettingsForm() {
             void save(apiKey.trim() || undefined, tr("Saved. New requests use {model}.", { model: local ? model.trim() : NAMES[provider] }));
           }}
         >
-          <fieldset>
-            <legend>{tr("Provider")}</legend>
+          <div className="setting-row">
+            <span className="setting-label" id="provider-label">{tr("Provider")}</span>
+            <div className="setting-control" role="radiogroup" aria-labelledby="provider-label">
             {(Object.keys(NAMES) as Provider[]).map((p) => (
               <label key={p} className="provider">
                 <input
@@ -100,11 +97,13 @@ export function SettingsForm() {
                 {settings.provider === p && <span className="badge green">{tr("In use")}</span>}
               </label>
             ))}
-          </fieldset>
+            </div>
+          </div>
           {local && (
             <>
-              <label htmlFor="local-url">{tr("Server address")}</label>
-              <div className="inline-field">
+              <div className="setting-row">
+              <label className="setting-label" htmlFor="local-url">{tr("Server address")}</label>
+              <div className="setting-control inline-field">
                 <input
                   id="local-url" type="url" required autoComplete="off" spellCheck={false} value={baseUrl} placeholder="http://localhost:11434"
                   onChange={(e) => {
@@ -114,7 +113,10 @@ export function SettingsForm() {
                 />
                 <button type="button" className="button" disabled={!!busy || !baseUrl.trim()} onClick={findModels}>{tr(busy === "finding" ? "Connecting" : "Find models")}</button>
               </div>
-              <label htmlFor="local-model">{tr("Model")}</label>
+              </div>
+              <div className="setting-row">
+              <label className="setting-label" htmlFor="local-model">{tr("Model")}</label>
+              <div className="setting-control">
               {models?.length ? (
                 <select id="local-model" className="full" value={model} onChange={(e) => setModel(e.target.value)}>
                   {models.map((m) => <option key={m}>{m}</option>)}
@@ -125,9 +127,13 @@ export function SettingsForm() {
               <p className="muted field-hint">
                 {rich("Messages then go only to this server. Requests are long: give the model a context of at least 16,000 tokens (for Ollama, start it with {code}).", { code: <code>OLLAMA_CONTEXT_LENGTH=16384</code> })}
               </p>
+              </div>
+              </div>
             </>
           )}
-          <label htmlFor="api-key">{local ? tr("API key (optional)") : tr("{provider} API key", { provider: NAMES[provider] })}</label>
+          <div className="setting-row">
+          <label className="setting-label" htmlFor="api-key">{local ? tr("API key (optional)") : tr("{provider} API key", { provider: NAMES[provider] })}</label>
+          <div className="setting-control">
           <input
             id="api-key"
             type="password"
@@ -141,7 +147,9 @@ export function SettingsForm() {
             {current?.savedKey ? (local ? tr("A key is saved.") : tr("Using your saved key {key}.", { key: current.savedKey })) : current?.hasServerKey ? tr("Using the key from the server's .env file.") : local ? "" : tr("No key yet.")}{" "}
             {tr("Saved keys are stored on the server in api.config.json.")}
           </p>
-          <div className="settings-actions">
+          </div>
+          </div>
+          <div className="settings-actions setting-offset">
             <button className="button primary" disabled={!!busy || !canSave}>{tr(busy === "saving" ? "Checking" : "Save")}</button>
             {current?.savedKey && (!local || isActive) && <button type="button" className="button" disabled={!!busy} onClick={() => save(null, tr("Saved key removed."))}>{tr("Remove saved key")}</button>}
           </div>
