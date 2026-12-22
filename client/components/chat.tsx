@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { errorMessage, filePage, getConversation, sendMessage, type Activity, type AssistantMessage, type Conversation, type MessageInput, type UserMessage } from "@/lib/api";
+import { errorMessage, filePage, getConversation, sendMessage, type Activity, type AssistantMessage, type Conversation, type Email, type MessageInput, type UserMessage } from "@/lib/api";
 import { formatDuration } from "@/lib/format";
 import { useI18n } from "@/lib/i18n";
 import { CHAT_TEXT, textFormat } from "@/lib/language";
@@ -232,6 +232,7 @@ function Reply({ message, onDecide }: { message: AssistantMessage; onDecide?: ()
             ))}
           </ul>
         )}
+        {message.emails?.map((email, i) => <EmailCard key={i} email={email} />)}
         {message.sql && <CodeBlock code={message.sql} language="sql" />}
         {message.diagram && <div className="reply-diagram" dir="ltr"><Diagram code={message.diagram} /></div>}
         {message.records?.map((r) => (
@@ -289,5 +290,29 @@ function ActivityRow({ activity: a }: { activity: Activity }) {
       <span className="muted">{a.tokens ? `${a.tokens.toLocaleString("en")} tokens` : ""}</span>
       <span className="muted">{a.durationMs !== undefined && formatDuration(a.durationMs)}</span>
     </li>
+  );
+}
+
+/** An email a connected tool wrote, laid out like the mail itself. */
+function EmailCard({ email }: { email: Email }) {
+  const { tr } = useI18n();
+  return (
+    <article className="email-card" dir="ltr" aria-label={tr(email.status === "draft" ? "Email draft" : "Sent email")}>
+      <header>
+        <span className="email-kind"><Icon name="mail" />{tr(email.status === "draft" ? "Draft" : "Sent")}</span>
+        {email.url && <a href={email.url} target="_blank" rel="noreferrer" className="email-open">{tr("Open in Gmail")}<Icon name="arrow" /></a>}
+      </header>
+      <dl>
+        <dt>{tr("To")}</dt><dd>{email.to.join(", ")}</dd>
+        {email.cc?.length ? <><dt>{tr("Cc")}</dt><dd>{email.cc.join(", ")}</dd></> : null}
+        <dt>{tr("Subject")}</dt><dd className="email-subject" dir="auto">{email.subject}</dd>
+      </dl>
+      <div className="email-body" dir="auto"><InlineCode text={email.body} /></div>
+      {email.attachments.length > 0 && (
+        <ul className="email-files">
+          {email.attachments.map((name, i) => <li key={i}><Icon name="clip" /><bdi>{name}</bdi></li>)}
+        </ul>
+      )}
+    </article>
   );
 }

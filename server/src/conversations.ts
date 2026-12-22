@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Records } from "./pipeline/records.js";
+import type { Email } from "./agent/app-files.js";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { redactPii, RejectedError } from "./pipeline/guardrail.js";
@@ -80,6 +81,8 @@ export interface AssistantMessage {
   records?: Records[];
   /** A SQL query the user asked for. Written for them, never run. */
   sql?: string;
+  /** Emails an integration wrote (drafts or sent), shown as cards. */
+  emails?: Email[];
   activity: Activity[];
 }
 
@@ -289,7 +292,7 @@ async function run(conversation: Conversation, reply: AssistantMessage, prompt: 
       const { question, questions, intro, guide, diagram, records, sql } = result;
       outcome = { status: "needs_input", text: [intro, question].filter(Boolean).join("\n"), questions, guide, diagram, ...(records?.length && { records }), ...(sql && { sql }) };
     } else if ("questions" in result) outcome = { status: "needs_input", text: result.question, questions: result.questions };
-    else if ("reply" in result) outcome = { status: "replied", text: result.reply, diagram: result.diagram, ...(result.records?.length && { records: result.records }), ...(result.sql && { sql: result.sql }) };
+    else if ("reply" in result) outcome = { status: "replied", text: result.reply, diagram: result.diagram, ...(result.records?.length && { records: result.records }), ...(result.sql && { sql: result.sql }), ...(result.emails?.length && { emails: result.emails }) };
     else outcome = { status: result.result.errors.length ? "partial" : "done", result: result.result, diagram: result.diagram };
   } catch (error) {
     if (!(error instanceof RejectedError)) console.error(`Run ${reply.id} failed`, error);

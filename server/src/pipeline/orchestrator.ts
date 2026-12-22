@@ -1,3 +1,4 @@
+import type { Email } from "../agent/app-files.js";
 import { runIntegrationAgent } from "../agent/integration-agent.js";
 import { Annotation, END, START, StateGraph } from "@langchain/langgraph";
 import { readFile } from "node:fs/promises";
@@ -348,7 +349,7 @@ export interface RunResult {
   errors: string[];
 }
 
-type Answer = { reply: string; diagram?: string; records?: Records[]; sql?: string };
+type Answer = { reply: string; diagram?: string; records?: Records[]; sql?: string; emails?: Email[] };
 /** A step of a guided chat. `intro` says what is shown, such as the schema; then comes the question. */
 type GuideStep = { question: string; questions: Question[]; intro?: string; guide: GuideStage; diagram?: string; records?: Records[]; sql?: string };
 
@@ -510,12 +511,14 @@ export async function runPipeline(
       // Gmail and other connected tools: a tool-calling agent, nothing is generated.
       const started = Date.now();
       // Recipients must be real addresses: only this agent gets them back, from the current message.
-      const text = await runIntegrationAgent([...conversation.openRequests, restoreEmails(state.prompt, prompt)].join("\n"), conversation.messages);
+      const jobs = [...prompt.matchAll(/Export job "([^"]+)"/g)].map((m) => m[1]);
+      const { text, emails } = await runIntegrationAgent([...conversation.openRequests, restoreEmails(state.prompt, prompt)].join("\n"), conversation.messages, jobs);
       log("orchestrator", "Integration agent replied", { tool: "integration_agent", durationMs: Date.now() - started });
-      const updated = await remember([{ role: "user", text: request.slice(0, MAX_REMEMBERED) }, { role: "assistant", text }], { openRequests: [], questionsAsked: 0 });
-      log("orchestrator", "Run finished", { reply: text });
+      const said = [text, ...emails.map((e) => `(${e.status} email to ${e.to.join(", ")}: "${e.subject}"${e.attachments.length ? `, attached ${e.attachments.join(", ")}` : ""})`)].join("\n");
+      const updated = await remember([{ role: "user", text: request.slice(0, MAX_REMEMBERED) }, { role: "assistant", text: said }], { openRequests: [], questionsAsked: 0 });
+      log("orchestrator", "Run finished", { reply: said });
       compactMemory(updated);
-      return await answerWith({ reply: text });
+      return await answerWith({ reply: text, ...(emails.length && { emails }) });
     }
     if (state.intake?.intent === "sql") {
       // Only written, never run. A schema attached or proposed but not created yet works too.

@@ -134,6 +134,8 @@ export interface AssistantMessage {
   /** A SQL query the user asked for; it was not run. */
   sql?: string;
   records?: { table: string; columns: string[]; rows: string[][]; matched: number; total: number }[];
+  /** Emails an integration wrote (drafts or sent). */
+  emails?: Email[];
   activity: Activity[];
 }
 
@@ -480,3 +482,14 @@ export const setIntegrationEnabled = (id: IntegrationId, enabled: boolean) => re
 export const disconnectIntegration = (id: IntegrationId) => request<Integration[]>(integrationUrl(id), { method: "DELETE" });
 /** Opened in a popup; the server sends it on to the provider's sign-in page. */
 export const integrationAuthUrl = (id: IntegrationId) => integrationUrl(id, "/auth");
+
+/** An email an integration wrote, shown as a card. The body has **bold** marks. */
+export interface Email {
+  status: "draft" | "sent";
+  to: string[];
+  cc?: string[];
+  subject: string;
+  body: string;
+  attachments: string[];
+  url?: string;
+}

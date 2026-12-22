@@ -3385,3 +3385,91 @@ a.inline-tag:hover {
 .switch input:disabled + span {
   opacity: 0.6;
 }
+
+/* ---- Email card: a mail an integration wrote ---- */
+.email-card {
+  display: grid;
+  gap: 12px;
+  margin-top: 12px;
+  padding: 16px 18px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+  max-width: 680px;
+}
+.email-card header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.email-kind {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 10px 2px 8px;
+  border-radius: 999px;
+  background: var(--surface-secondary);
+  color: var(--casper-900);
+  font-size: 12px;
+  font-weight: 600;
+}
+.email-kind .icon,
+.email-open .icon,
+.email-files .icon {
+  width: 14px;
+  height: 14px;
+}
+.email-open {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--link);
+  font-size: 13px;
+  font-weight: 500;
+  text-decoration: none;
+}
+.email-open:hover {
+  color: var(--text);
+}
+.email-card dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 6px 14px;
+  margin: 0;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+}
+.email-card dt {
+  color: var(--muted);
+}
+.email-card dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.email-subject {
+  font-weight: 600;
+}
+.email-body {
+  white-space: pre-wrap;
+  line-height: 1.6;
+}
+.email-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 0;
+  list-style: none;
+}
+.email-files li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface-subtle);
+  font-size: 13px;
+}

@@ -406,6 +406,16 @@ export const ARABIC = {
   // Settings: tabs
   "Manage the AI model, database servers, integrations and how the dashboard looks.": "أدِر نموذج الذكاء الاصطناعي وخوادم قواعد البيانات والتكاملات وشكل لوحة التحكم.",
 
+  // Email cards
+  "Email draft": "مسودة بريد",
+  "Sent email": "بريد مُرسل",
+  Draft: "مسودة",
+  Sent: "مُرسل",
+  "Open in Gmail": "فتح في Gmail",
+  To: "إلى",
+  Cc: "نسخة",
+  Subject: "الموضوع",
+
   // Settings: integrations
   Integrations: "التكاملات",
   "Connect tools the assistant can use in chats. Sign-ins are stored on the server in user.json.": "اربط الأدوات التي يستخدمها المساعد في المحادثات. تُحفظ بيانات الدخول على الخادم في user.json.",
